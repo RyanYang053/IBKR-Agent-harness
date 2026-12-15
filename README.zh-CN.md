@@ -9,12 +9,16 @@
 
 <p align="center">
   <a href="https://github.com/RyanYang053/IBKR-Agent-harness/actions/workflows/ci.yml"><img src="https://github.com/RyanYang053/IBKR-Agent-harness/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/RyanYang053/IBKR-Agent-harness/releases/latest"><img src="https://img.shields.io/github/v/release/RyanYang053/IBKR-Agent-harness?sort=semver" alt="Latest release"></a>
+  <a href="https://ryanyang053.github.io/IBKR-Agent-harness/"><img src="https://img.shields.io/badge/live%20demo-open-0969da" alt="Live demo"></a>
   <img src="https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776ab" alt="Python">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT"></a>
   <img src="https://img.shields.io/badge/orders%20placed-never-27845d" alt="只读，不下单">
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="docs/CLI.md">命令参考</a> · <a href="docs/MCP_TOOLS.md">MCP 工具目录</a> · <a href="FAQ.md">常见问题</a></p>
+
+> **在线演示：** [https://ryanyang053.github.io/IBKR-Agent-harness/](https://ryanyang053.github.io/IBKR-Agent-harness/)。由真实计算引擎在合成数据上生成的静态页面（`scripts/build_pages_site.py`），无需账户、API Key 或服务器。
 
 ---
 

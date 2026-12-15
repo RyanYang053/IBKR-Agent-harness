@@ -251,7 +251,7 @@ ibkr-agent approve <run_id> --note "Approved IC Memo"
 ├── tests/fixtures/                    # 100% synthetic Flex XML test fixtures
 ├── dashboard.py                       # Shim that runs personal_agent/dashboard.py (9-tab Streamlit UI)
 ├── IMPLEMENTATION.md                  # Architectural invariants & accounting specification
-└── pyproject.toml                     # Package manifest (`ibkr-agent-harness` 1.0.0b2; offline-verified, live TWS shadow-mode pending)
+└── pyproject.toml                     # Package manifest (`ibkr-agent-harness` 1.0.0; offline-verified, live TWS shadow-mode pending)
 ```
 
 ---

@@ -12,6 +12,8 @@
 
 <p align="center">
   <a href="https://github.com/RyanYang053/IBKR-Agent-harness/actions/workflows/ci.yml"><img src="https://github.com/RyanYang053/IBKR-Agent-harness/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/RyanYang053/IBKR-Agent-harness/releases/latest"><img src="https://img.shields.io/github/v/release/RyanYang053/IBKR-Agent-harness?sort=semver" alt="Latest release"></a>
+  <a href="https://ryanyang053.github.io/IBKR-Agent-harness/"><img src="https://img.shields.io/badge/live%20demo-open-0969da" alt="Live demo"></a>
   <img src="https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776ab" alt="Python 3.11 | 3.12 | 3.13">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/orders%20placed-never-27845d" alt="Read-only: never places orders">
@@ -20,6 +22,7 @@
 </p>
 
 <p align="center">
+  <a href="https://ryanyang053.github.io/IBKR-Agent-harness/"><b>Live demo</b></a> ·
   <a href="#try-it-in-60-seconds">Try it</a> ·
   <a href="#what-you-get">Features</a> ·
   <a href="#connect-claude-or-any-mcp-client">MCP setup</a> ·
@@ -29,6 +32,8 @@
   <a href="FAQ.md">FAQ</a> ·
   <a href="README.zh-CN.md">简体中文</a>
 </p>
+
+<p align="center"><sub><b><a href="https://ryanyang053.github.io/IBKR-Agent-harness/">Open the live demo</a></b>: a static page built from synthetic data by the real engine (<code>scripts/build_pages_site.py</code>). No account, no API keys, no server.</sub></p>
 
 ---
 
@@ -164,7 +169,7 @@ What is **not** covered by automated tests: a live TWS / IB Gateway session, the
 
 ## Project status
 
-Beta (`1.0.0b2`). The offline workflow is tested end to end; live integrations are best-effort. See the [roadmap](ROADMAP.md), [changelog](CHANGELOG.md) and [FAQ](FAQ.md). Questions and ideas are welcome in [issues](https://github.com/RyanYang053/IBKR-Agent-harness/issues).
+Version `1.0.0` ([release notes](docs/releases/v1.0.0.md)). The offline workflow is tested end to end; live integrations are best-effort. See the [roadmap](ROADMAP.md), [changelog](CHANGELOG.md) and [FAQ](FAQ.md). Questions and ideas are welcome in [issues](https://github.com/RyanYang053/IBKR-Agent-harness/issues).
 
 ## Related projects
 

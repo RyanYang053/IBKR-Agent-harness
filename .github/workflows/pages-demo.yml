@@ -1,16 +1,20 @@
-name: Publish synthetic demo to GitHub Pages
+name: Publish live demo to GitHub Pages
+# Builds the static demo site (synthetic data, no JavaScript, no external requests)
+# and deploys it. One-time setup: Settings > Pages > Source: GitHub Actions.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: fixture-pages
+  group: pages
   cancel-in-progress: false
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,10 +22,9 @@ jobs:
           python-version: '3.12'
       - name: Install dependencies
         run: python -m pip install -e '.[dev]'
-      - name: Build fixture-only static site
-        run: |
-          mkdir -p _site
-          python scripts/demo.py --output _site/index.html
+      - name: Build the demo site
+        run: python scripts/build_pages_site.py --output _site
+      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
