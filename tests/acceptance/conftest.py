@@ -1,4 +1,4 @@
-import json, os, sys
+import json, sys
 from importlib import reload
 from pathlib import Path
 from unittest.mock import patch
@@ -19,7 +19,10 @@ def isolated_env(tmp_path, monkeypatch):
     }), encoding='utf-8')
     monkeypatch.setenv('PERSONAL_AGENT_HOME', str(tmp_path))
     monkeypatch.setenv('PERSONAL_AGENT_CONFIG', str(cfg))
-    monkeypatch.delenv('INVESTMENT_OS_PUBLIC_ONLY', raising=False)
+    # server.make_server(public_only=True) sets this process-wide; setenv first so monkeypatch
+    # records the original (absent) value and removes it again at teardown.
+    monkeypatch.setenv('INVESTMENT_OS_PUBLIC_ONLY', '0')
+    monkeypatch.delenv('INVESTMENT_OS_PUBLIC_ONLY')
     for k in ('IBKR_FLEX_TOKEN', 'IBKR_FLEX_QUERY_ID', 'ALPACA_API_KEY', 'ALPACA_API_SECRET', 'FINNHUB_API_KEY', 'FRED_API_KEY'):
         monkeypatch.delenv(k, raising=False)
     from personal_agent import core, finance, market, knowledge, decision, quant, ops, broker, report

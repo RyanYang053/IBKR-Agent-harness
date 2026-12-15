@@ -38,6 +38,8 @@ def main():
         }), encoding="utf-8")
         os.environ["PERSONAL_AGENT_HOME"] = str(home)
         os.environ["PERSONAL_AGENT_CONFIG"] = str(cfg)
+        # The demo writes a private temporary ledger, so it must not inherit public-only mode.
+        os.environ.pop("INVESTMENT_OS_PUBLIC_ONLY", None)
         sys.path.insert(0, str(ROOT))
         from personal_agent import finance, decision
         fixture = ROOT / "tests" / "fixtures" / "two_accounts.xml"

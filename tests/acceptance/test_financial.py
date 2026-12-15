@@ -1,9 +1,9 @@
 from datetime import date, timedelta
 from decimal import Decimal
-import json, sqlite3, threading
+import json, sqlite3
 from pathlib import Path
 import pytest
-from personal_agent import core, finance, decision, quant, market, ops
+from personal_agent import core, finance, decision, quant, market
 
 def _seed_two_accounts(today_s=None, cash_m='1000', cash_t='1000', n_positions=2):
     d = today_s or date.today().isoformat()

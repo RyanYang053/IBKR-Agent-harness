@@ -13,11 +13,13 @@ local/
 *.db
 *.xml
 !tests/fixtures/*.xml
+!personal_agent/samples/*.xml
 !validation/evidence/**/*.xml
 !validation/evidence/**/*.log
 
 # Local configs, credentials, and secrets (NEVER commit)
 .env*
+!.env.example
 *.key
 *.pem
 config/personal.json

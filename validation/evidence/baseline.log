@@ -1,15 +1,25 @@
-COMMAND: "C:\Users\yang0\Personal Agent Framework\.venv-qa\Scripts\python.exe" scripts/verify.py
-2026-11-21 13:53:43.336 WARNING streamlit.runtime.scriptrunner_utils.script_run_context: Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
-Processing request of type CallToolRequest
-Processing request of type ListToolsRequest
-Processing request of type CallToolRequest
-Processing request of type CallToolRequest
-Processing request of type ListToolsRequest
-Processing request of type CallToolRequest
-Processing request of type CallToolRequest
-Processing request of type ListToolsRequest
-Processing request of type CallToolRequest
-Processing request of type ListToolsRequest
+COMMAND: /home/user/venv-h/bin/python scripts/verify.py
+2026-12-15 01:15:07.932 WARNING streamlit.runtime.scriptrunner_utils.script_run_context: Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+[12/15/26 01:15:13] INFO     Processing request of type            server.py:733
+                             CallToolRequest                                    
+                    INFO     Processing request of type            server.py:733
+                             ListToolsRequest                                   
+                    INFO     Processing request of type            server.py:733
+                             CallToolRequest                                    
+[12/15/26 01:15:14] INFO     Processing request of type            server.py:733
+                             CallToolRequest                                    
+                    INFO     Processing request of type            server.py:733
+                             ListToolsRequest                                   
+                    INFO     Processing request of type            server.py:733
+                             CallToolRequest                                    
+[12/15/26 01:15:16] INFO     Processing request of type            server.py:733
+                             CallToolRequest                                    
+                    INFO     Processing request of type            server.py:733
+                             ListToolsRequest                                   
+                    INFO     Processing request of type            server.py:733
+                             CallToolRequest                                    
+[12/15/26 01:15:17] INFO     Processing request of type            server.py:733
+                             ListToolsRequest                                   
 PASS two-account sum
 PASS reimport
 PASS transfer excluded

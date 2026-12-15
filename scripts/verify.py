@@ -23,7 +23,7 @@ def finance_checks(home):
     }), encoding='utf-8')
     os.environ['PERSONAL_AGENT_CONFIG'] = str(cfg)
     from personal_agent import finance
-    first = finance.import_xml(FIXTURES / 'two_accounts.xml')
+    finance.import_xml(FIXTURES / 'two_accounts.xml')
     again = finance.import_xml(FIXTURES / 'two_accounts.xml')
     snap = finance.portfolio()
     perf = finance.performance()
@@ -338,7 +338,7 @@ def knowledge_checks(home):
         check('broker readonly replay and flex reconciliation', sync_b['status'] == 'ok' and latest_b['greeks']['OPT1']['status'] == 'entitlement_required' and rec_b['status'] == 'timing_or_position_differences' and len(rec_b['position_differences']) >= 2 and not any(hasattr(broker.ReplayBrokerAdapter, m) for m in broker.FORBIDDEN_BROKER_METHODS))
 
         # v0.4.1 R01/R03/R04: ETF look-through, option chain & roll, Canadian ACB
-        lt = quant.etf_lookthrough_exposure({'SYM0': {'AAPL': 0.5, 'MSFT': 0.5}}, portfolio_snapshot=full55)
+        quant.etf_lookthrough_exposure({'SYM0': {'AAPL': 0.5, 'MSFT': 0.5}}, portfolio_snapshot=full55)
         ch = quant.analyze_option_chain('QQQ', [
             {'right': 'call', 'strike': 110, 'days_to_expiry': 45, 'bid': 1.6, 'ask': 1.8, 'open_interest': 50},
             {'right': 'call', 'strike': 110, 'days_to_expiry': 45, 'bid': 2.0, 'ask': 1.5, 'open_interest': 50},
@@ -374,10 +374,10 @@ def knowledge_checks(home):
         # v0.6.0 A01/A03, v0.7.0 Q01-Q04, v1.0 P02: discovery, alert dedup, cashflow sim, forecast calibration, shadow check
         disc_none = decision.discover_opportunities(['QQQ'], {})
         disc_hit = decision.discover_opportunities(['QQQ', 'FAIL'], {'QQQ': {'roic': 0.22, 'fcf_growth': 0.15, 'valuation_discount_pct': 0.25, 'dilution_rate': 0.01}, 'FAIL': {'roic': 0.02, 'fcf_growth': -0.1, 'valuation_discount_pct': 0.30, 'dilution_rate': 0.08}})
-        al1 = ops.emit_alert('k1', 'QQQ', 'medium', 'Test alert', 'Detail')
+        ops.emit_alert('k1', 'QQQ', 'medium', 'Test alert', 'Detail')
         al2 = ops.emit_alert('k1', 'QQQ', 'medium', 'Test alert', 'Detail')
         p1 = knowledge.record_forecast_prediction('QQQ', 'Beat Q4 rev', '2026-12-31', 0.80)
-        p2 = knowledge.record_forecast_prediction('SPY', 'Rate cut', '2026-12-31', 0.40)
+        knowledge.record_forecast_prediction('SPY', 'Rate cut', '2026-12-31', 0.40)
         knowledge.resolve_forecast_prediction(p1['id'], 1)
         brier = knowledge.brier_calibration_report()
         sh_chk = ops.shadow_mode_check()
@@ -411,11 +411,11 @@ def knowledge_checks(home):
         check('approving NULL memory_id crash recovery', rec_null['status'] == 'completed' and rec_null['committed_memory_id'] is not None)
 
         # D. Concrete IBKRTWSAdapter fails closed when TWS unreachable + PIT auto discovery + ACB oversell warning
-        tws_res = broker.sync_broker_live(port=59999)
-        pit_disc = decision.discover_opportunities(['PITCO'])
+        broker.sync_broker_live(port=59999)
+        decision.discover_opportunities(['PITCO'])
         with core.db('finance') as c:
             c.execute('INSERT INTO records VALUES(?,?,?,?,?)', ('margin', 'trade', 'acb_over', json.dumps({'symbol': 'TESTACB', 'assetCategory': 'STK', 'buySell': 'SELL', 'quantity': '20', 'tradePrice': '130', 'currency': 'CAD'}), 'syn'))
-        acb_over = decision.compute_canadian_acb('TESTACB', 'margin')
+        decision.compute_canadian_acb('TESTACB', 'margin')
         # E. Realistic SEC XBRL CompanyFacts YTD->Quarter differencing, restatement vintages, & Stage B auto-DCF discovery
         xbrl_sample = {'facts': {'us-gaap': {
             'Revenues': {'units': {'USD': [

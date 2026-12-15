@@ -714,7 +714,7 @@ def _run_eval_in_process():
             from importlib import reload
             from . import core
             reload(core); reload(finance); reload(market); reload(knowledge); reload(decision); reload(report)
-            fixtures=ROOT/'tests'/'fixtures'
+            fixtures=Path(__file__).resolve().parent/'samples'  # packaged copy of tests/fixtures/two_accounts.xml
             finance.import_xml(fixtures/'two_accounts.xml')
             snap=finance.portfolio(); perf=finance.performance()
             record_case('nav_conservation_and_transfer_neutrality', Decimal(snap['nav'])==Decimal('2000.00') and Decimal(perf['contributions'])==0, snap['nav'])

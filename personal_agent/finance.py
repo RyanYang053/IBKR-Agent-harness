@@ -1,5 +1,5 @@
 """Conservative Flex snapshot ingestion. Raw statements retained, not exposed to LLM."""
-import hashlib, json, os, time, urllib.request, urllib.parse
+import hashlib, json, time, urllib.request, urllib.parse
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -394,7 +394,7 @@ def xirr(cash_flows):
         mid=(low+high)/2
         value=_xnpv(mid,ordered)
         if abs(value)<Decimal('0.0000001'): return mid
-        if lo*value<=0: high,hi=mid,value
+        if lo*value<=0: high,_hi=mid,value
         else: low,lo=mid,value
     return (low+high)/2
 def performance():

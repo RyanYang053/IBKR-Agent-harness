@@ -156,7 +156,7 @@ ibkr-agent import-flex /path/to/activity_flex.xml
 # or: ibkr-agent sync-flex
 ibkr-agent market-sync
 
-streamlit run dashboard.py --server.address 127.0.0.1 --server.port 8501
+ibkr-agent dashboard            # or: streamlit run dashboard.py --server.address 127.0.0.1 --server.port 8501
 ```
 
 ---
@@ -249,9 +249,9 @@ ibkr-agent approve <run_id> --note "Approved IC Memo"
 │   ├── investment/SKILL.md            # Coarse-to-fine routing & quantitative grounding SOP
 │   └── knowledge/SKILL.md             # Source-cited local RAG & memory SOP
 ├── tests/fixtures/                    # 100% synthetic Flex XML test fixtures
-├── dashboard.py                       # 9-tab Personal Investment Intelligence Streamlit UI
+├── dashboard.py                       # Shim that runs personal_agent/dashboard.py (9-tab Streamlit UI)
 ├── IMPLEMENTATION.md                  # Architectural invariants & accounting specification
-└── pyproject.toml                     # Package manifest (`ibkr-agent-harness` v1.0.0-beta; offline-verified, live TWS shadow-mode pending)
+└── pyproject.toml                     # Package manifest (`ibkr-agent-harness` 1.0.0b2; offline-verified, live TWS shadow-mode pending)
 ```
 
 ---

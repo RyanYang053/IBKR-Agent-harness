@@ -11,11 +11,9 @@ from __future__ import annotations
 
 import importlib
 import json
-import math
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -46,7 +44,8 @@ def osys(tmp_path, monkeypatch):
     p.write_text(json.dumps(cfg), encoding='utf-8')
     monkeypatch.setenv('PERSONAL_AGENT_HOME', str(tmp_path / 'db'))
     monkeypatch.setenv('PERSONAL_AGENT_CONFIG', str(p))
-    monkeypatch.delenv('INVESTMENT_OS_PUBLIC_ONLY', raising=False)
+    monkeypatch.setenv('INVESTMENT_OS_PUBLIC_ONLY', '0')
+    monkeypatch.delenv('INVESTMENT_OS_PUBLIC_ONLY')
     for k in ('IBKR_FLEX_TOKEN', 'DO_NOT_SET_ALPACA_KEY', 'DO_NOT_SET_ALPACA_SECRET',
               'DO_NOT_SET_FINNHUB_KEY', 'DO_NOT_SET_FRED_KEY'):
         monkeypatch.delenv(k, raising=False)
@@ -117,7 +116,7 @@ def sample_snapshot(s, *, cash='1000', buying_power='3000', qty='10',
 
 def test_R01_full_120_position_snapshot_not_ui_truncated(osys):
     seed_ledger(osys, n_positions=120, position_value='50', cash_m='7000', cash_t='2000')
-    f, core = osys['finance'], osys['core']
+    f, _core = osys['finance'], osys['core']
     cfgp = osys['root'] / 'qa_config.json'
     cfg = json.loads(cfgp.read_text()); cfg['policy']['max_tool_rows'] = 1
     cfgp.write_text(json.dumps(cfg))
@@ -423,7 +422,7 @@ def test_R29_public_mode_cannot_open_local_private_sqlite(osys, monkeypatch):
 
 
 def test_R30_real_sqlite_backup_restore_preserves_rows(osys):
-    core, f, k = osys['core'], osys['finance'], osys['knowledge']
+    core, _f, k = osys['core'], osys['finance'], osys['knowledge']
     seed_ledger(osys, n_positions=2, cash_t='4000')
     k.save('fact', 'QA nonsecret fact', 'operator')
     bk = core.backup_databases(osys['root'] / 'safe_backup')

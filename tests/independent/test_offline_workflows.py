@@ -81,7 +81,8 @@ def workspace(tmp_path, monkeypatch):
     env = _base_env(home, cfg)
     monkeypatch.setenv("PERSONAL_AGENT_HOME", str(home))
     monkeypatch.setenv("PERSONAL_AGENT_CONFIG", str(cfg))
-    monkeypatch.delenv("INVESTMENT_OS_PUBLIC_ONLY", raising=False)
+    monkeypatch.setenv("INVESTMENT_OS_PUBLIC_ONLY", "0")
+    monkeypatch.delenv("INVESTMENT_OS_PUBLIC_ONLY")
     import personal_agent.core as core
     import personal_agent.finance as finance
     import personal_agent.market as market

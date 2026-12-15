@@ -1,8 +1,7 @@
 from datetime import date
 from pathlib import Path
 import json, subprocess, sys
-import pytest
-from personal_agent import broker, core, finance, knowledge, market, ops, quant
+from personal_agent import broker, core, finance, knowledge, ops
 
 def test_O01_backup_and_restore_rehearsal_across_all_dbs(isolated_env):
     with core.db('finance') as c:
