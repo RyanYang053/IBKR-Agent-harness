@@ -1,11 +1,10 @@
 """Personal Investment OS Engines: Unified Policy Mandate, Economic Exposure & Tail Risk, Driver Valuation, Versioned Theses, Append-Only Expectations, Multi-Asset Capital Optimization, Options Lab, and Event-Driven Backtesting."""
-from datetime import date
 from decimal import Decimal
 import hashlib
-import json, math
+import json, math, os
 from pathlib import Path
 import numpy as np
-from .core import ROOT, bounded, db, now
+from .core import ROOT, db, now
 from .finance import AccountRecord, PortfolioSnapshot, PositionRecord, canonical_snapshot, dec, decision_snapshot, load_full_portfolio_snapshot, performance, portfolio
 from . import decision, market
 
@@ -104,12 +103,18 @@ def _quant_schema(c):
         DROP TABLE _earnings_expectations_legacy;
         ''')
 
+def _policy_candidates():
+    """Investment policy lookup: $PERSONAL_AGENT_POLICY, then investment_policy.json beside the
+    operator config, then the checkout's config/ files, then built-in defaults."""
+    from .core import config_path
+    env=os.environ.get('PERSONAL_AGENT_POLICY')
+    if env: return [Path(env).expanduser()]
+    return [config_path().parent/'investment_policy.json', ROOT/'config'/'investment_policy.json', ROOT/'config'/'investment_policy.example.json']
+
 def load_policy():
-    local_p=ROOT/'config'/'investment_policy.json'
-    example_p=ROOT/'config'/'investment_policy.example.json'
-    target=local_p if local_p.exists() else example_p
-    if target.exists():
-        return json.loads(target.read_text(encoding='utf-8'))
+    for target in _policy_candidates():
+        if target.exists():
+            return json.loads(target.read_text(encoding='utf-8'))
     return {
         'return_objective_annual':0.15,'investment_horizon_years':10,'core_benchmark':'QQQ','equity_risk_premium':0.055,
         'core_symbols':['QQQ','SPY'],'core_min_weight':0.35,'tactical_max_weight':0.55,'min_cash_reserve':0.05,
@@ -972,6 +977,9 @@ def analyze_option_strategy(strategy, spot, strike, days_to_expiry, premium='', 
         intrinsic=max(0.0, s-k); extrinsic=max(0.0, prem-intrinsic)
         eff_leverage=(greeks['delta']*s)/prem if prem>0 else None
         summary['leaps_efficiency']={'breakeven_at_expiry':round(k+prem,4),'intrinsic_value':round(intrinsic,4),'extrinsic_time_value':round(extrinsic,4),'extrinsic_pct_of_spot':round(extrinsic/s,4),'capital_saved_vs_100_shares':round((s-prem)*100.0,2),'delta_adjusted_leverage':round(eff_leverage,2) if eff_leverage else None,'max_loss_100sh':round(prem*100.0,2),'risk_neutral_itm_prob_nd2':greeks['nd2_itm_prob']}
+    elif strat=='long_put':
+        intrinsic=max(0.0, k-s); extrinsic=max(0.0, prem-intrinsic)
+        summary['long_put_payoff']={'breakeven_at_expiry':round(k-prem,4),'intrinsic_value':round(intrinsic,4),'extrinsic_time_value':round(extrinsic,4),'max_loss_100sh':round(prem*100.0,2),'max_profit_100sh_if_underlying_to_zero':round((k-prem)*100.0,2),'risk_neutral_itm_prob_nd2':greeks['nd2_itm_prob']}
     summary['limitations']=['European Black-Scholes-Merton over explicit inputs; N(d2) is risk-neutral expiry ITM probability, not American early-exercise probability. Live OPRA bid/ask/OI chain not yet connected.']
     return summary
 

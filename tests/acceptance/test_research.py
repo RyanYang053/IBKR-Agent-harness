@@ -1,8 +1,7 @@
 from decimal import Decimal
-import json
 from unittest.mock import patch
 import pytest
-from personal_agent import core, decision, knowledge, market, quant
+from personal_agent import decision, knowledge, market, quant
 
 def _sample_companyfacts():
     return {'facts': {'us-gaap': {
@@ -145,7 +144,7 @@ def test_C11_expectations_partial_actuals_and_forecast_pit(isolated_env):
         quant.record_earnings_expectation('EXPC', '2026Q4', exp_revenue=120)
 
     p1 = knowledge.record_forecast_prediction('EXPC', 'Beat', '2026-12-31', 0.8)
-    p2 = knowledge.record_forecast_prediction('EXPC', 'Miss', '2026-12-31', 0.2)
+    knowledge.record_forecast_prediction('EXPC', 'Miss', '2026-12-31', 0.2)
     with pytest.raises(ValueError):
         knowledge.resolve_forecast_prediction(p1['id'], 1, actual_event_at='2020-01-01')
     knowledge.resolve_forecast_prediction(p1['id'], 1, actual_event_at='2027-01-01T00:00:00+00:00')

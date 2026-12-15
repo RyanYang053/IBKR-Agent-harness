@@ -1,8 +1,7 @@
 import concurrent.futures, threading
 from datetime import date, datetime, timedelta, timezone
-import json
 import pytest
-from personal_agent import core, decision, finance, knowledge, ops, quant, server
+from personal_agent import core, finance, ops, quant, server
 
 def test_W01_immutable_params_resume_and_reject_tamper(isolated_env):
     wf = ops.run_workflow('morning_portfolio_review', {'note': 'orig'})

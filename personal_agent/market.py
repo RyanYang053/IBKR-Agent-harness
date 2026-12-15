@@ -1,5 +1,5 @@
 """Local market data. Live means a fresh Alpaca IEX quote. Nothing else is promoted to live."""
-import difflib, hashlib, ipaddress, json, os, re, socket, time, urllib.error, urllib.parse, urllib.request, warnings
+import difflib, hashlib, ipaddress, json, re, socket, time, urllib.error, urllib.parse, urllib.request, warnings
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from html.parser import HTMLParser

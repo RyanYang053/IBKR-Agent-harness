@@ -5,11 +5,30 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 ROOT = Path(__file__).resolve().parents[1]
 
+def is_source_checkout():
+    """True when running from a git/source checkout (``pip install -e .``), not an installed wheel."""
+    return (ROOT/'pyproject.toml').is_file() and (ROOT/'personal_agent').is_dir()
+
+def user_data_dir():
+    """Per-user workspace for installed (non-editable) packages: ``$IBKR_AGENT_DIR`` or ``~/.ibkr-agent``."""
+    return Path(os.environ.get('IBKR_AGENT_DIR') or (Path.home()/'.ibkr-agent')).expanduser()
+
 def _home_path():
-    return Path(os.environ.get('PERSONAL_AGENT_HOME', ROOT/'local')).expanduser().resolve()
+    """Private SQLite/raw-statement directory.
+
+    Resolution order: ``PERSONAL_AGENT_HOME``; ``<checkout>/local`` in a source checkout
+    (backwards compatible); otherwise ``~/.ibkr-agent/local`` so an installed wheel never
+    writes into ``site-packages``.
+    """
+    env=os.environ.get('PERSONAL_AGENT_HOME')
+    default=ROOT/'local' if is_source_checkout() else user_data_dir()/'local'
+    return Path(env or default).expanduser().resolve()
 
 def _config_path():
-    return Path(os.environ.get('PERSONAL_AGENT_CONFIG', ROOT/'config/personal.json')).expanduser().resolve()
+    """Operator config: ``PERSONAL_AGENT_CONFIG``; ``<checkout>/config/personal.json``; else ``~/.ibkr-agent/personal.json``."""
+    env=os.environ.get('PERSONAL_AGENT_CONFIG')
+    default=ROOT/'config'/'personal.json' if is_source_checkout() else user_data_dir()/'personal.json'
+    return Path(env or default).expanduser().resolve()
 
 def home():
     """Live PERSONAL_AGENT_HOME path (honors env changes after import)."""
@@ -27,8 +46,49 @@ def __getattr__(name):
         return _config_path()
     raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
 
+DEFAULT_CONFIG={
+    'timezone':'America/New_York',
+    'knowledge_roots':[],
+    'finance':{
+        'accounts':{},
+        'account_tax_types':{},
+        'base_currency':'CAD',
+        'flex_queries':[{'token_env':'IBKR_FLEX_TOKEN','query_env':'IBKR_FLEX_QUERY_ID'}],
+        'max_snapshot_age_days':4
+    },
+    'market':{
+        'watchlist':['QQQ','SPY'],
+        'alpaca_key_env':'ALPACA_API_KEY',
+        'alpaca_secret_env':'ALPACA_API_SECRET',
+        'finnhub_key_env':'FINNHUB_API_KEY',
+        'fred_key_env':'FRED_API_KEY',
+        'edgar_contact':''
+    },
+    'policy':{'max_file_bytes':10000000,'max_tool_rows':50}
+}
+
+class ConfigNotFoundError(FileNotFoundError):
+    """Raised when no operator config exists yet; the message tells the user how to create one."""
+
 def config():
-    return json.loads(_config_path().read_text(encoding='utf-8'))
+    path=_config_path()
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        raise ConfigNotFoundError(
+            f'no config found at {path}. Run `ibkr-agent init` to create one, '
+            'or `ibkr-agent demo` to explore with synthetic data. '
+            'Set PERSONAL_AGENT_CONFIG to use another file.'
+        ) from None
+
+def write_default_config(path=None, force=False):
+    """Write DEFAULT_CONFIG to ``path`` (default: the resolved config path). Refuses to overwrite unless ``force``."""
+    target=Path(path).expanduser().resolve() if path else _config_path()
+    if target.exists() and not force:
+        raise FileExistsError(f'{target} already exists; pass --force to overwrite')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(DEFAULT_CONFIG, indent=2)+'\n', encoding='utf-8')
+    return target
 def operator_env(name):
     if not name: return ''
     val=os.environ.get(name,'').strip()

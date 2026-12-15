@@ -2,7 +2,7 @@ import sys, types
 from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
-from personal_agent import broker, core, finance, quant, server
+from personal_agent import broker, core, finance, quant
 
 def _install_fake_ibapi(monkeypatch, *, timeout_acct=False, sentinel_delta=False, crossed_quote=False):
     mod_ib = types.ModuleType('ibapi')

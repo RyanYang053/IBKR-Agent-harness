@@ -1,7 +1,5 @@
 from datetime import date, timedelta
 from decimal import Decimal
-import math
-import pytest
 from personal_agent import core, decision, finance, knowledge, market, quant
 
 def test_Q01_bars_open_close_provenance_and_atomic_backfill(isolated_env):
