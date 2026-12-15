@@ -1,6 +1,6 @@
 [project]
 name = "ibkr-agent-harness"
-version = "1.0.0b2"
+version = "1.0.0"
 description = "Give your AI agent financial tools, not your brokerage login: a local-first, read-only Interactive Brokers research harness with deterministic finance, scoped MCP tools and human approval."
 readme = "README.md"
 license = "MIT"

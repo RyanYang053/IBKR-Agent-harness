@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.0 — 2026-12-15
+
+First stable release of the offline workflow. Live TWS / IB Gateway access is still best-effort; see [the release notes](docs/releases/v1.0.0.md) for exactly what is and isn't verified.
+
+### Added
+- A live demo page on GitHub Pages, built by `scripts/build_pages_site.py` from the synthetic demo workspace and the real CLI: NAV, TWR, XIRR, drawdown, VaR, policy checks, factor risk, an options payoff, a backtest and the verified-math fixtures. It is static HTML with no scripts and a strict content security policy.
+- `pages-demo.yml` publishes that page from `main`; `public-demo.yml` also builds it on every pull request; `release-assets.yml` attaches the wheel, sdist and a zipped copy of the demo site to each published release.
+- A test that builds the site and checks it has no scripts or remote resources.
+- Release and live-demo badges in both READMEs.
+
+### Changed
+- Version `1.0.0b2` → `1.0.0`.
+
 ## 1.0.0b2 — release readiness
 
 ### Added
