@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.0.0
+
+The ledger was checked against the real Flex schema, not only hand-written samples. **Upgrading:** run `ibkr-agent rebuild` once. It reads your stored statements again and keeps the originals. Expect some numbers to change.
+
+### Fixed: wrong numbers
+
+- Deposits were counted as profit when the statement spells the type `Deposits & Withdrawals`, as current statements do.
+- Shares transferred in from another broker were counted as profit.
+- Stock splits were ignored, in cost base and in trade attribution. The ratio is now read from the text IBKR writes.
+- A flow booked after hours moved the return of the wrong day.
+- Portfolios with more than 50 positions had some of them left out of the tax, risk and attribution figures.
+- `propose_trade` looked at one account when two held the same share.
+- Attribution used the USD/CAD rate, or 1, for any currency without a rate. Such trades are now listed as unpriced.
+- Implied volatility was wrong for options worth a few cents.
+- The benchmark comparison could cover a shorter period than the portfolio.
+- Commission rebates were added as a cost.
+- `forget` deleted indexed documents but kept the memory records it promised to delete.
+
+### Fixed: things that did not work
+
+- Statements with lot detail, days before the first deposit, or `T` and `,` as time separators failed to import or to give a return.
+- The first statement after a market holiday was called stale.
+- Holding an option without TWS blocked every policy check. Deltas are now estimated from the statement.
+- The TWS adapter failed on error messages from ibapi 10.33 and later.
+
+### Added
+
+- Superficial losses in the Canadian cost base, across taxable and registered accounts, with totals per tax year.
+- `init --statement`, `doctor`, `rebuild`, `mcp install`, `tearsheet`, and `--demo` on every command.
+- Readable tables on a terminal. Piped output is still JSON; `--json` forces it.
+- A cross-check of your deposits against IBKR's own totals.
+- A default set of 20 MCP tools (the other 35 with `--toolset full`), read-only hints, four prompts, and a Claude Code plugin.
+- Support for version 2 of the MCP SDK, yfinance 1.x and pypdf 7.
+
+### Changed
+
+- The dashboard is six pages of charts and tables instead of nine tabs of raw data.
+- `get_performance` returns months; pass `include_daily` for days.
+- ACB dispositions show the gain after the superficial-loss rule, and non-registered accounts share one pool.
+- Python code is formatted with ruff. `.git-blame-ignore-revs` lists the commit.
+
+### Removed
+
+- `import-bank`, which stored rows nothing read.
+- The release gate and its evidence files. Its 52 acceptance tests and 32 scenarios still run in CI.
+
 ## 1.0.0b2 — release readiness
 
 ### Added
@@ -21,11 +67,3 @@
 - The Streamlit app moved into the package (`personal_agent/dashboard.py`); the root `dashboard.py` still works.
 - Removed unused imports and variables across the codebase (ruff).
 - SPDX license metadata for modern setuptools.
-
-## Unreleased — public launch preparation
-
-- Reorganized the README around a first-use workflow; retained the previous reference in ENGINEERING.md.
-- Added a synthetic HTML preview, automated regression coverage, and CI-generated preview artifacts.
-- Added project identity artwork, documentation navigation, FAQ, roadmap, citation metadata and community templates.
-
-This entry describes changes in the launch branch. It is not a tagged release. Historical technical changes are documented in [ENGINEERING.md](ENGINEERING.md).

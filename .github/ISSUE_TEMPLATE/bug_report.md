@@ -12,7 +12,7 @@ assignees: ''
 
 **Synthetic reproduction**
 
-**Commit, OS, Python/Node version**
+**Commit, OS, Python version, `ibkr-agent --version`**
 
 **Redacted logs**
 

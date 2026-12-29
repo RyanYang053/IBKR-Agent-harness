@@ -1,8 +1,10 @@
 cff-version: 1.2.0
-message: "If you reference this software, please cite its repository and the exact commit used."
+message: "If you use this software, please cite it."
 title: "IBKR Agent Harness"
+version: "1.0.0"
 type: software
 authors:
-  - name: "IBKR Agent Harness contributors"
+  - family-names: Yang
+    given-names: Ryan
 repository-code: "https://github.com/RyanYang053/IBKR-Agent-harness"
 license: MIT

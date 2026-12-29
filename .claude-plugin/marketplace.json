@@ -1,0 +1,12 @@
+{
+  "name": "ibkr-agent-harness",
+  "owner": { "name": "Ryan Yang", "url": "https://github.com/RyanYang053" },
+  "metadata": { "description": "Local, read-only portfolio tools for Interactive Brokers." },
+  "plugins": [
+    {
+      "name": "ibkr-agent-harness",
+      "source": "./",
+      "description": "Returns, risk, tax and limits for your Interactive Brokers portfolio, computed on your machine."
+    }
+  ]
+}

@@ -14,8 +14,6 @@ local/
 *.xml
 !tests/fixtures/*.xml
 !personal_agent/samples/*.xml
-!validation/evidence/**/*.xml
-!validation/evidence/**/*.log
 
 # Local configs, credentials, and secrets (NEVER commit)
 .env*
@@ -36,3 +34,6 @@ config/*.local.json
 .DS_Store
 Thumbs.db
 *.log
+
+# Reports people generate from their own data
+tearsheet*.html
