@@ -8,6 +8,7 @@ dashboard can be explored without a brokerage account, API keys or network acces
 Every number is generated from a fixed random seed. Nothing here is real market data,
 a real account, a forecast or a recommendation.
 """
+
 from __future__ import annotations
 
 import json
@@ -66,7 +67,9 @@ def _last_business_day(today: date | None = None) -> date:
     return d
 
 
-def synthetic_prices(end: date | None = None, seed: int = 7) -> dict[str, list[tuple[date, Decimal, Decimal]]]:
+def synthetic_prices(
+    end: date | None = None, seed: int = 7
+) -> dict[str, list[tuple[date, Decimal, Decimal]]]:
     """Deterministic one-factor GBM bars: {symbol: [(day, open, close), ...]} in USD."""
     rng = random.Random(seed)
     days = _business_days(_last_business_day(end), DEMO_TRADING_DAYS)
@@ -109,7 +112,9 @@ def build_statement(prices: dict[str, list[tuple[date, Decimal, Decimal]]]) -> b
             f'<CashTransaction transactionID="D-{account_id}-1" type="Deposits/Withdrawals" '
             f'dateTime="{_flex_date(first)}" currency="CAD" amount="{cash}"/>'
         )
-        events: dict[date, list[tuple[str, str, int]]] = {first: [("BUY", s, q) for s, q in _INITIAL_BUYS[alias]]}
+        events: dict[date, list[tuple[str, str, int]]] = {
+            first: [("BUY", s, q) for s, q in _INITIAL_BUYS[alias]]
+        }
         if alias == _PARTIAL_SELL[0]:
             events.setdefault(sell_day, []).append(("SELL", _PARTIAL_SELL[1], _PARTIAL_SELL[2]))
         nav_rows = []
@@ -167,16 +172,22 @@ def build_statement(prices: dict[str, list[tuple[date, Decimal, Decimal]]]) -> b
             f'<FlexStatement accountId="{account_id}" fromDate="{_flex_date(first)}" toDate="{_flex_date(last)}" '
             f'whenGenerated="{_flex_date(last)};235959">\n'
             + "\n".join(nav_rows)
-            + "\n<OpenPositions>\n" + "\n".join(positions) + "\n</OpenPositions>"
-            + "\n<Trades>\n" + "\n".join(trades) + "\n</Trades>"
-            + "\n<CashTransactions>\n" + "\n".join(cash_rows) + "\n</CashTransactions>"
+            + "\n<OpenPositions>\n"
+            + "\n".join(positions)
+            + "\n</OpenPositions>"
+            + "\n<Trades>\n"
+            + "\n".join(trades)
+            + "\n</Trades>"
+            + "\n<CashTransactions>\n"
+            + "\n".join(cash_rows)
+            + "\n</CashTransactions>"
             + "\n</FlexStatement>"
         )
     body = "\n".join(statements)
     return (
         '<?xml version="1.0"?>\n<!-- SYNTHETIC DEMO DATA: not a real account, statement or market history. -->\n'
         f"<FlexQueryResponse>\n<FlexStatements>\n{body}\n</FlexStatements>\n</FlexQueryResponse>\n"
-    ).encode("utf-8")
+    ).encode()
 
 
 def demo_config() -> dict:
@@ -205,7 +216,9 @@ def _reset_demo_workspace(root: Path, cfg_path: Path) -> None:
         except (ValueError, OSError):
             is_demo = False
         if not is_demo:
-            raise FileExistsError(f"{root} holds a non-demo config.json; choose an empty directory for the demo")
+            raise FileExistsError(
+                f"{root} holds a non-demo config.json; choose an empty directory for the demo"
+            )
         for stale in root.glob("*.sqlite3*"):
             stale.unlink()
         shutil.rmtree(root / "raw", ignore_errors=True)

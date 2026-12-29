@@ -1,4 +1,5 @@
 """First-run experience: config resolution, `init`, `paths`, helpful errors."""
+
 import json
 from pathlib import Path
 
@@ -66,8 +67,11 @@ def test_source_checkout_defaults_are_unchanged(monkeypatch):
 
 def test_policy_beside_config_takes_precedence(tmp_path, monkeypatch):
     from personal_agent import quant
+
     cfg_dir = Path(core.config_path()).parent
-    (cfg_dir / "investment_policy.json").write_text(json.dumps({"max_single_stock_weight": 0.07}), encoding="utf-8")
+    (cfg_dir / "investment_policy.json").write_text(
+        json.dumps({"max_single_stock_weight": 0.07}), encoding="utf-8"
+    )
     assert quant.load_policy()["max_single_stock_weight"] == 0.07
     explicit = tmp_path / "explicit_policy.json"
     explicit.write_text(json.dumps({"max_single_stock_weight": 0.09}), encoding="utf-8")

@@ -1,4 +1,5 @@
 """Cross-check the finance engines against textbook / spreadsheet reference values."""
+
 import math
 from datetime import date
 from decimal import Decimal
@@ -15,7 +16,10 @@ def test_black_scholes_matches_hull_example(kind, expected):
     assert out["theoretical_price"] == pytest.approx(expected, abs=1e-4)
 
 
-@pytest.mark.parametrize("spot,strike,days,rate,vol", [(100, 105, 30, 0.04, 0.35), (250, 200, 400, 0.05, 0.6), (10, 12, 7, 0.0, 0.9)])
+@pytest.mark.parametrize(
+    "spot,strike,days,rate,vol",
+    [(100, 105, 30, 0.04, 0.35), (250, 200, 400, 0.05, 0.6), (10, 12, 7, 0.0, 0.9)],
+)
 def test_put_call_parity(spot, strike, days, rate, vol):
     c = quant._bsm(spot, strike, days, rate, vol, "call")["theoretical_price"]
     p = quant._bsm(spot, strike, days, rate, vol, "put")["theoretical_price"]
@@ -35,7 +39,9 @@ def test_greeks_signs_and_put_delta_relation():
 def test_implied_vol_round_trip(strategy):
     kind = "put" if "put" in strategy else "call"
     price = quant._bsm(100, 95 if kind == "put" else 105, 45, 0.04, 0.42, kind)["theoretical_price"]
-    out = quant.analyze_option_strategy(strategy, "100", "95" if kind == "put" else "105", "45", premium=str(price), risk_free_rate="0.04")
+    out = quant.analyze_option_strategy(
+        strategy, "100", "95" if kind == "put" else "105", "45", premium=str(price), risk_free_rate="0.04"
+    )
     assert out["iv_solver_status"] == "solved"
     assert out["solved_iv_from_premium"] == pytest.approx(0.42, abs=5e-4)
 
@@ -47,7 +53,9 @@ def test_option_premium_outside_no_arbitrage_bounds_is_refused():
 
 
 def test_covered_call_and_long_put_payoffs():
-    cc = quant.analyze_option_strategy("covered_call", "100", "105", "30", premium="2", cost_basis="90")["covered_call_payoff"]
+    cc = quant.analyze_option_strategy("covered_call", "100", "105", "30", premium="2", cost_basis="90")[
+        "covered_call_payoff"
+    ]
     assert cc["breakeven_stock_price"] == pytest.approx(88)
     assert cc["max_profit_per_share_if_called"] == pytest.approx(17)
     lp = quant.analyze_option_strategy("long_put", "100", "95", "45", premium="3")["long_put_payoff"]
@@ -65,18 +73,22 @@ def test_gordon_growth_dcf():
 
 
 def test_multi_stage_dcf_matches_hand_schedule():
-    out = decision.multi_stage_dcf("100", "0.09", "0.12", "0.025", "200", "50", years=5, fade=False, include_grid=False)
+    out = decision.multi_stage_dcf(
+        "100", "0.09", "0.12", "0.025", "200", "50", years=5, fade=False, include_grid=False
+    )
     cf, pv = 100.0, 0.0
     for year in range(1, 6):
         cf *= 1.12
-        pv += cf / 1.09 ** year
-    terminal = cf * 1.025 / (0.09 - 0.025) / 1.09 ** 5
+        pv += cf / 1.09**year
+    terminal = cf * 1.025 / (0.09 - 0.025) / 1.09**5
     assert float(out["per_share"]) == pytest.approx((pv + terminal - 200) / 50, rel=1e-6)
     assert float(out["terminal_share_of_ev"]) == pytest.approx(terminal / (pv + terminal), abs=1e-4)
 
 
 def test_reverse_dcf_recovers_growth():
-    target = decision.multi_stage_dcf("100", "0.10", "0.18", "0.025", "0", "10", years=7, fade=True, include_grid=False)["per_share"]
+    target = decision.multi_stage_dcf(
+        "100", "0.10", "0.18", "0.025", "0", "10", years=7, fade=True, include_grid=False
+    )["per_share"]
     out = decision.reverse_dcf("100", "0.10", "0.025", "0", "10", reference_price=target, years=7, fade=True)
     assert out["status"] == "ok"
     assert float(out["implied_stage1_fcff_growth"]) == pytest.approx(0.18, abs=5e-4)
@@ -84,12 +96,23 @@ def test_reverse_dcf_recovers_growth():
 
 def test_xirr_matches_excel_documentation_example():
     # Microsoft Excel XIRR help example; documented result 0.373362535
-    flows = [(date(2008, 1, 1), Decimal(-10000)), (date(2008, 3, 1), Decimal(2750)), (date(2008, 10, 30), Decimal(4250)),
-             (date(2009, 2, 15), Decimal(3250)), (date(2009, 4, 1), Decimal(2750))]
+    flows = [
+        (date(2008, 1, 1), Decimal(-10000)),
+        (date(2008, 3, 1), Decimal(2750)),
+        (date(2008, 10, 30), Decimal(4250)),
+        (date(2009, 2, 15), Decimal(3250)),
+        (date(2009, 4, 1), Decimal(2750)),
+    ]
     assert float(finance.xirr(flows)) == pytest.approx(0.373362535, abs=1e-6)
 
 
 def test_xirr_simple_and_degenerate_cases():
-    assert float(finance.xirr([(date(2023, 1, 1), Decimal(-1000)), (date(2024, 1, 1), Decimal(1100))])) == pytest.approx(0.10, abs=1e-6)
-    assert finance.xirr([(date(2023, 1, 1), Decimal(-1000)), (date(2023, 1, 1), Decimal(1100))]) is None  # same day
-    assert finance.xirr([(date(2023, 1, 1), Decimal(1000)), (date(2024, 1, 1), Decimal(1100))]) is None  # no sign change
+    assert float(
+        finance.xirr([(date(2023, 1, 1), Decimal(-1000)), (date(2024, 1, 1), Decimal(1100))])
+    ) == pytest.approx(0.10, abs=1e-6)
+    assert (
+        finance.xirr([(date(2023, 1, 1), Decimal(-1000)), (date(2023, 1, 1), Decimal(1100))]) is None
+    )  # same day
+    assert (
+        finance.xirr([(date(2023, 1, 1), Decimal(1000)), (date(2024, 1, 1), Decimal(1100))]) is None
+    )  # no sign change

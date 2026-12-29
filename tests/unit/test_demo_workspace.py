@@ -1,4 +1,5 @@
 """The synthetic demo must be internally consistent and safe to run anywhere."""
+
 import json
 from datetime import date
 from decimal import Decimal
@@ -18,7 +19,9 @@ def seeded(tmp_path):
 
 
 def test_demo_is_deterministic():
-    assert demo.build_statement(demo.synthetic_prices(end=END)) == demo.build_statement(demo.synthetic_prices(end=END))
+    assert demo.build_statement(demo.synthetic_prices(end=END)) == demo.build_statement(
+        demo.synthetic_prices(end=END)
+    )
 
 
 def test_statement_nav_equals_cash_plus_positions(seeded):
@@ -26,18 +29,24 @@ def test_statement_nav_equals_cash_plus_positions(seeded):
     for stmt in root.iter("FlexStatement"):
         last = stmt.get("toDate")
         nav = next(n for n in stmt.iter("EquitySummaryByReportDateInBase") if n.get("reportDate") == last)
-        positions = sum(Decimal(p.get("positionValue")) * Decimal(p.get("fxRateToBase") or "1") for p in stmt.iter("OpenPosition"))
+        positions = sum(
+            Decimal(p.get("positionValue")) * Decimal(p.get("fxRateToBase") or "1")
+            for p in stmt.iter("OpenPosition")
+        )
         assert abs(Decimal(nav.get("total")) - positions) <= Decimal("0.05")
         assert Decimal(nav.get("cash")) >= 0
 
 
 def test_demo_portfolio_and_analytics(seeded):
     from personal_agent import decision, finance, quant
+
     assert seeded["import_status"] == "imported" and seeded["as_of"] == "2025-06-30"
     snap = finance.portfolio()
     assert snap["positions_complete"] and Decimal(snap["nav"]) > 0
     perf = finance.performance()
-    assert perf["status"] in {"ok", "partial_or_stale"} and perf["twr"] is not None and perf["xirr"] is not None
+    assert (
+        perf["status"] in {"ok", "partial_or_stale"} and perf["twr"] is not None and perf["xirr"] is not None
+    )
     assert Decimal(perf["contributions"]) == Decimal("147000")  # two opening deposits + one TFSA contribution
     assert decision.risk()["sharpe"] is not None
     assert decision.portfolio_factor_risk()["status"] == "ok"
@@ -46,6 +55,7 @@ def test_demo_portfolio_and_analytics(seeded):
 
 def test_demo_acb_realized_gain_matches_hand_calculation(seeded):
     from personal_agent import decision
+
     root = ET.parse(seeded["statement"]).getroot()
     trades = [t for t in root.iter("Trade") if t.get("symbol") == "NVDA"]
     buy, sell = trades[0], trades[1]
@@ -76,6 +86,7 @@ def test_reseed_and_refuse_foreign_directory(tmp_path, seeded):
 
 def test_demo_cli(tmp_path, capsys):
     from personal_agent import cli
+
     assert cli.main(["demo", "--home", str(tmp_path / "cli-demo")]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "ok" and Path(out["config"]).is_file()
@@ -84,6 +95,7 @@ def test_demo_cli(tmp_path, capsys):
 def test_dashboard_renders_demo_without_errors(seeded):
     pytest.importorskip("streamlit")
     from streamlit.testing.v1 import AppTest
+
     app = Path(demo.__file__).with_name("dashboard.py")
     at = AppTest.from_file(str(app), default_timeout=240).run()
     assert not at.exception, [e.value for e in at.exception]
@@ -95,6 +107,7 @@ def test_dashboard_renders_demo_without_errors(seeded):
 def test_dashboard_without_config_shows_guidance(tmp_path, monkeypatch):
     pytest.importorskip("streamlit")
     from streamlit.testing.v1 import AppTest
+
     monkeypatch.setenv("PERSONAL_AGENT_CONFIG", str(tmp_path / "missing.json"))
     app = Path(demo.__file__).with_name("dashboard.py")
     at = AppTest.from_file(str(app), default_timeout=120).run()
