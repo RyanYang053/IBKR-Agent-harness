@@ -1360,6 +1360,11 @@ def knowledge_checks(home):
     check("evaluation harness 100pct", ev["passed"] == ev["total"] and ev["score_pct"] == 100.0, ev)
 
 
+def failed(result):
+    """SDK 2.x renamed CallToolResult.isError to is_error."""
+    return result.is_error if hasattr(result, "is_error") else result.isError
+
+
 async def mcp_checks():
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
@@ -1385,8 +1390,8 @@ async def mcp_checks():
                 await session.initialize()
                 ping = await session.call_tool("ping", {})
                 called = await session.call_tool(tool, arguments)
-                check(f"mcp {domain} ping", not ping.isError, ping)
-                check(f"mcp {domain} tool", not called.isError, called)
+                check(f"mcp {domain} ping", not failed(ping), ping)
+                check(f"mcp {domain} tool", not failed(called), called)
     pub_params = StdioServerParameters(
         command=str(python),
         args=["-m", "personal_agent.server", "investment", "--public-only"],
