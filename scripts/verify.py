@@ -105,7 +105,7 @@ def finance_checks(home):
 
     at = AppTest.from_file(str(ROOT / "dashboard.py"), default_timeout=30)
     at.run()
-    check("dashboard 9-tab headless render", len(at.exception) == 0 and len(at.tabs) == 9, at.exception)
+    check("dashboard headless render", len(at.exception) == 0 and len(at.metric) >= 4, at.exception)
     check(
         "trading habits telemetry",
         "sizing_and_concentration" in habits and "execution_and_turnover" in habits,

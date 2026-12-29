@@ -1660,21 +1660,8 @@ def system_health():
     flex_ready = bool(
         qlist and all(operator_env(q.get("token_env")) and operator_env(q.get("query_env")) for q in qlist)
     )
-    cloud_routes = {
-        name: bool(operator_env(env_key))
-        for name, env_key in (
-            ("deepseek_api", "DEEPSEEK_API_KEY"),
-            ("openai_api", "OPENAI_API_KEY"),
-            ("anthropic_api", "ANTHROPIC_API_KEY"),
-            ("openrouter_api", "OPENROUTER_API_KEY"),
-        )
-    }
     return {
-        "services": {
-            "local_llm_gyro_m_8080": _port_open(8080),
-            "deepseek_harness_3080": _port_open(3080),
-            "portfolio_dashboard_8501": _port_open(8501),
-        },
+        "services": {"portfolio_dashboard_8501": _port_open(8501)},
         "data_providers": {
             "ibkr_flex_ledger": flex_ready,
             "alpaca_live_iex": alpaca_configured(),
@@ -1685,8 +1672,7 @@ def system_health():
             "yfinance_historical_bars": True,
             "keyless_public_web_search": True,
         },
-        "external_cloud_llm_keys": cloud_routes,
-        "privacy_boundary": "Private ledger tools stay on Local Gyro-M (personal-investment preset). Use public-research preset when selecting External Cloud LLM APIs.",
+        "privacy_boundary": "Private ledger tools stay in this process. Use --public-only for a cloud model.",
     }
 
 

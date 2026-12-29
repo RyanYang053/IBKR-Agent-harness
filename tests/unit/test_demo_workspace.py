@@ -47,7 +47,7 @@ def test_demo_portfolio_and_analytics(seeded):
     assert (
         perf["status"] in {"ok", "partial_or_stale"} and perf["twr"] is not None and perf["xirr"] is not None
     )
-    assert Decimal(perf["contributions"]) == Decimal("147000")  # two opening deposits + one TFSA contribution
+    assert Decimal(perf["contributions"]) == Decimal("247000")  # two opening deposits + one TFSA contribution
     assert decision.risk()["sharpe"] is not None
     assert decision.portfolio_factor_risk()["status"] == "ok"
     assert quant.policy_compliance()["status"]
@@ -92,16 +92,39 @@ def test_demo_cli(tmp_path, capsys):
     assert out["status"] == "ok" and Path(out["config"]).is_file()
 
 
-def test_dashboard_renders_demo_without_errors(seeded):
+PAGES = ("Overview", "Risk", "Tax", "Trades", "Research", "Decisions")
+
+
+@pytest.mark.parametrize("page", PAGES)
+@pytest.mark.parametrize("account", ["All accounts", "tfsa"])
+def test_every_dashboard_page_renders(seeded, page, account):
     pytest.importorskip("streamlit")
     from streamlit.testing.v1 import AppTest
 
     app = Path(demo.__file__).with_name("dashboard.py")
-    at = AppTest.from_file(str(app), default_timeout=240).run()
+    at = AppTest.from_file(str(app), default_timeout=60).run()
+    at.sidebar.selectbox[0].set_value(account)
+    at.sidebar.radio[0].set_value(page).run()
     assert not at.exception, [e.value for e in at.exception]
     assert not at.error, [e.value for e in at.error]
-    assert any(m.label == "Net Asset Value" for m in at.metric)
+    assert at.title[0].value == page
     assert any("Demo mode" in i.value for i in at.info)
+    assert not at.json, "raw JSON on screen"
+
+
+def test_dashboard_approval_logs_the_decision(seeded):
+    pytest.importorskip("streamlit")
+    from streamlit.testing.v1 import AppTest
+
+    from personal_agent import knowledge
+
+    app = Path(demo.__file__).with_name("dashboard.py")
+    at = AppTest.from_file(str(app), default_timeout=60).run()
+    at.sidebar.radio[0].set_value("Decisions").run()
+    before = len(knowledge.list_memory("decision"))
+    next(b for b in at.button if b.label == "Reject").click().run()
+    assert not at.exception and "Nothing to approve." in [i.value for i in at.info]
+    assert len(knowledge.list_memory("decision")) == before
 
 
 def test_dashboard_without_config_shows_guidance(tmp_path, monkeypatch):

@@ -97,13 +97,13 @@ def config():
         ) from None
 
 
-def write_default_config(path=None, force=False):
-    """Write DEFAULT_CONFIG to ``path`` (default: the resolved config path). Refuses to overwrite unless ``force``."""
+def write_default_config(path=None, force=False, content=None):
+    """Write a config (DEFAULT_CONFIG unless ``content``) to ``path``. Refuses to overwrite unless ``force``."""
     target = Path(path).expanduser().resolve() if path else _config_path()
     if target.exists() and not force:
         raise FileExistsError(f"{target} already exists; pass --force to overwrite")
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(DEFAULT_CONFIG, indent=2) + "\n", encoding="utf-8")
+    target.write_text(json.dumps(content or DEFAULT_CONFIG, indent=2) + "\n", encoding="utf-8")
     return target
 
 

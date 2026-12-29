@@ -11,6 +11,13 @@ from .core import config, db
 from .finance import day, dec, load_full_portfolio_snapshot, performance, portfolio
 from .finance import schema as finance_schema
 
+POLICY_NAMES = {
+    "tactical_max_weight_exceeded": "Holdings outside your core",
+    "max_economic_leverage": "Net exposure",
+    "max_gross_economic_leverage": "Gross exposure",
+    "min_cash_reserve": "Cash",
+}
+
 
 def _ready(require_fresh=False):
     snap = portfolio()
@@ -710,7 +717,7 @@ def trading_habits(account=None):
                 "code": "top3_concentration",
                 "priority": "high",
                 "metric": str(round(top3, 4)),
-                "action": "Top 3 holdings exceed 45% of shown NAV; stress-test downside with get_scenario before adding.",
+                "action": f"Your three largest holdings are {top3:.0%} of the portfolio. Test a sharp fall before adding.",
             }
         )
     if deep_losers:
@@ -719,16 +726,18 @@ def trading_habits(account=None):
                 "code": "drawdown_anchoring_check",
                 "priority": "high",
                 "metric": len(deep_losers),
-                "action": f"{len(deep_losers)} lot(s) are down >=20% vs cost basis ({', '.join(r['symbol'] for r in deep_losers[:4])}); re-verify thesis and falsifier rather than anchoring to cost.",
+                "action": f"Down 20% or more from cost: {', '.join(dict.fromkeys(r['symbol'] for r in deep_losers))}. Would you buy it today?",
             }
         )
-    if overlaps:
+    losing = {p["symbol"] for p in positions if dec(p.get("unrealized_pl_base_statement_fx") or 0) < 0}
+    at_risk = [s for s in overlaps if s in losing]
+    if at_risk:
         findings.append(
             {
                 "code": "superficial_loss_overlap",
                 "priority": "medium",
-                "metric": len(overlaps),
-                "action": f"Cross-account or 30-day BUY overlap on {', '.join(overlaps[:5])}; check Canadian 30-day superficial-loss rule before harvesting taxable losses.",
+                "metric": len(at_risk),
+                "action": f"Selling {', '.join(at_risk[:5])} at a loss may not count for tax: you bought it in the last 30 days or a registered account holds it too.",
             }
         )
     if rt_7d > 0 or rt_30d >= 3:
@@ -737,7 +746,7 @@ def trading_habits(account=None):
                 "code": "short_horizon_churn",
                 "priority": "medium",
                 "metric": {"7d": rt_7d, "30d": rt_30d},
-                "action": f"Detected {rt_7d} <=7d and {rt_30d} <=30d round-trip trades ({', '.join(sorted(churn_syms)[:5])}); review whether short-term turnover added alpha after commissions.",
+                "action": f"Bought and sold within a month {rt_30d} times ({', '.join(sorted(churn_syms)[:5])}), {rt_7d} of them within a week. Did it pay after commissions?",
             }
         )
     if tail_count >= 4:
@@ -746,7 +755,7 @@ def trading_habits(account=None):
                 "code": "tail_position_sprawl",
                 "priority": "low",
                 "metric": tail_count,
-                "action": f"{tail_count} positions are each <1% of NAV; consider consolidating low-conviction tail holdings.",
+                "action": f"{tail_count} positions are under 1% each. They cost attention and change little.",
             }
         )
     if tfsa_wht_syms:
@@ -755,7 +764,7 @@ def trading_habits(account=None):
                 "code": "tfsa_dividend_withholding",
                 "priority": "low",
                 "metric": sorted(tfsa_wht_syms),
-                "action": f"TFSA incurred unrecoverable US dividend withholding on {', '.join(sorted(tfsa_wht_syms)[:5])}.",
+                "action": f"US dividends in the TFSA lose 15% to withholding: {', '.join(sorted(tfsa_wht_syms)[:5])}.",
             }
         )
     if untracked:
@@ -764,7 +773,7 @@ def trading_habits(account=None):
                 "code": "missing_decision_journal",
                 "priority": "medium",
                 "metric": len(untracked),
-                "action": f"{len(untracked)}/{len(open_stk)} open stocks lack a logged thesis/falsifier ({', '.join(untracked[:6])}).",
+                "action": f"No written reason to own {', '.join(untracked[:6])}{' and others' if len(untracked) > 6 else ''}.",
             }
         )
     top_traded = [
@@ -1354,8 +1363,8 @@ def factor_stress_test(benchmark_shock="-0.15", fx_shock="0.02", benchmark="QQQ"
     }
 
 
-def evaluate_trade_gate(symbol, action, amount_base, account="taxable"):
-    """Deterministic 6-point institutional Pre-Trade Gatekeeper & Red-Team audit backed by the canonical IPS evaluate_policy engine."""
+def evaluate_trade_gate(symbol, action, amount_base, account="taxable", falsifier=""):
+    """Check one trade idea against the policy, correlation, tax, the user's own rules and a stated exit condition."""
     from . import broker, finance, quant
 
     sym = str(symbol or "").strip().upper()
@@ -1440,7 +1449,7 @@ def evaluate_trade_gate(symbol, action, amount_base, account="taxable"):
                 {
                     "gate": f"policy_{br['rule']}",
                     "severity": "high",
-                    "detail": f"Post-trade {br['rule']}={br.get('actual')} breaches IPS limit {br.get('limit')}.",
+                    "detail": f"{POLICY_NAMES.get(br['rule'], br['rule'])} would be {br.get('actual', 0):.1%}; your limit is {br.get('limit', 0):.0%}.",
                 }
             )
     if act in {"BUY", "ADD"} and post_w >= max_single:
@@ -1448,23 +1457,19 @@ def evaluate_trade_gate(symbol, action, amount_base, account="taxable"):
             {
                 "gate": "concentration",
                 "severity": "high",
-                "detail": f"Post-trade single-name weight reaches {round(post_w * 100, 2)}% of NAV (>= {round(max_single * 100, 1)}% IPS limit).",
+                "detail": f"{sym} would be {post_w:.1%} of the portfolio; your limit is {max_single:.0%}.",
             }
         )
-        red_team.append(
-            f"What specific catalyst or balance-sheet protection justifies >={round(max_single * 100, 1)}% single-stock concentration under a -25% drawdown?"
-        )
+        red_team.append(f"Why hold more than {max_single:.0%} in one stock if it can fall by a quarter?")
     if act in {"BUY", "ADD"} and nav > 0 and (cluster_val / nav) >= max_cluster and corr_peers:
         flags.append(
             {
                 "gate": "correlated_cluster",
                 "severity": "high",
-                "detail": f"Combined correlated cluster ({sym} + {', '.join(r['symbol'] for r in corr_peers[:4])}) reaches {round(cluster_val / nav * 100, 2)}% of NAV (>= {round(max_cluster * 100, 1)}% IPS limit).",
+                "detail": f"{sym} moves with {', '.join(r['symbol'] for r in corr_peers[:4])}. Together they would be {cluster_val / nav:.0%} of the portfolio; your limit is {max_cluster:.0%}.",
             }
         )
-        red_team.append(
-            "Are you adding independent alpha, or doubling down on the exact same macro/sector factor already dominating your book?"
-        )
+        red_team.append("Is this a new idea, or more of a bet you already hold?")
     if act in {"SELL", "TRIM"} and bucket == "taxable" and existing:
         tax_lot = next((l for l in (existing.get("lots") or []) if l.get("tax_bucket") == "taxable"), None)
         pl = (
@@ -1477,7 +1482,7 @@ def evaluate_trade_gate(symbol, action, amount_base, account="taxable"):
                 {
                     "gate": "canadian_tax_superficial_loss",
                     "severity": "high",
-                    "detail": "Selling at a loss in taxable while holding in TFSA/registered or within 30 days of a BUY risks ITA s.54 superficial-loss denial.",
+                    "detail": "The loss may be denied (superficial loss, ITA s. 54): you bought it in the last 30 days or a registered account holds it too.",
                 }
             )
         elif pl is not None and pl > 0:
@@ -1485,7 +1490,7 @@ def evaluate_trade_gate(symbol, action, amount_base, account="taxable"):
                 {
                     "gate": "canadian_tax_capital_gain",
                     "severity": "medium",
-                    "detail": f"Realizes taxable capital gain (statement-FX unrealized P/L {round(pl, 2)} {snap['currency']}).",
+                    "detail": f"Selling is taxable. The whole position has an unrealized gain of about {pl:,.0f} {snap['currency']}.",
                 }
             )
     if act in {"BUY", "ADD"} and bucket == "tfsa" and existing:
@@ -1495,13 +1500,13 @@ def evaluate_trade_gate(symbol, action, amount_base, account="taxable"):
                 {
                     "gate": "tfsa_withholding_drag",
                     "severity": "low",
-                    "detail": "US dividend payer in TFSA faces unrecoverable 15% IRS withholding.",
+                    "detail": "It pays US dividends, and in a TFSA 15% of them is withheld and cannot be recovered.",
                 }
             )
     decisions = [
         r for r in knowledge.list_memory("decision", limit=100) if str(r.get("symbol") or "").upper() == sym
     ]
-    has_falsifier = False
+    has_falsifier = bool(str(falsifier or "").strip())
     for d in decisions:
         try:
             if json.loads(d["content"]).get("risk"):
@@ -1513,24 +1518,30 @@ def evaluate_trade_gate(symbol, action, amount_base, account="taxable"):
             {
                 "gate": "missing_thesis_falsifier",
                 "severity": "medium",
-                "detail": f"No logged decision thesis with an explicit exit falsifier found for {sym}.",
+                "detail": f"You have not written down what would prove {sym} wrong.",
             }
         )
-        red_team.append(
-            f"State the exact measurable fundamental falsifier that would prove this {sym} thesis wrong before committing capital."
-        )
+        red_team.append(f"What measurable result would make you sell {sym}?")
     guards = knowledge.memory_guardrails(sym, 5)
     if guards:
         flags.append(
             {
                 "gate": "past_mistake_and_goal_guardrails",
                 "severity": "medium",
-                "detail": f"{len(guards)} active personal rule(s)/post-mortem(s) apply to this decision.",
+                "detail": "Your own rules apply here: "
+                + "; ".join(
+                    str(
+                        (g.get("parsed") or {}).get("action_rule")
+                        or (g.get("parsed") or {}).get("title")
+                        or g["kind"]
+                    )
+                    for g in guards[:3]
+                ),
             }
         )
     if not red_team:
         red_team.append(
-            f"What does the market currently misprice in {sym} (check reverse_dcf implied growth), and why is your counterparty selling/buying here?"
+            f"What does the market get wrong about {sym}, and why would someone take the other side?"
         )
     if not snap.get("advice_allowed"):
         verdict = "blocked_stale_ledger"

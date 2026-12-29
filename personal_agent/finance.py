@@ -202,6 +202,36 @@ def _record_id(node, category):
     return node.get(first) or (node.get(second) if second else None)
 
 
+def describe_statement(path):
+    """Read the accounts, their likely tax type and the base currency from a statement, for ``init``.
+
+    IBKR does not always say that an account is registered, so the caller must show the guess.
+    """
+    root = xml(Path(path).expanduser().read_bytes())
+    if root.tag != "FlexQueryResponse":
+        raise ValueError("not a Flex activity XML report")
+    accounts, tax_types, currencies = {}, {}, []
+    for s in root.iter("FlexStatement"):
+        info = s.find("AccountInformation")
+        labels = [] if info is None else [info.get(k) for k in ("accountType", "customerType", "acctAlias")]
+        bucket = tax_bucket(" ".join(filter(None, labels)), default="taxable")
+        alias, n = bucket, 2
+        while alias in accounts.values():
+            alias, n = f"{bucket}{n}", n + 1
+        accounts[s.get("accountId")] = alias
+        tax_types[alias] = bucket
+        currencies += [n.get("currency") for n in s.iter("EquitySummaryByReportDateInBase")][:1]
+    if not accounts:
+        raise ValueError("Flex report has no statements")
+    if len(set(currencies)) != 1:
+        raise ValueError(
+            "the accounts do not share one base currency"
+            if currencies
+            else "missing 'NAV in Base' section." + _FLEX_HELP
+        )
+    return {"accounts": accounts, "account_tax_types": tax_types, "base_currency": currencies[0]}
+
+
 def import_xml(path):
     data = Path(path).read_bytes()
     h = digest(data)
@@ -1169,62 +1199,12 @@ def performance():
     }
 
 
-def import_bank(path):
-    """Manual bank export. Rules only; unmatched rows stay pending and are not guessed."""
-    import csv
-
-    p = Path(path)
-    with p.open(encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
-        required = {"date", "amount", "description", "account", "currency"}
-        if not required.issubset(set(reader.fieldnames or [])):
-            raise ValueError("bank CSV needs date,amount,description,account,currency")
-        body = list(reader)
-    counts = {"expense": 0, "income": 0, "transfer": 0, "refund": 0, "interest": 0, "pending": 0}
-    saved = []
-    for i, row in enumerate(body, start=2):
-        amount = dec(row["amount"])
-        text = (row.get("description") or "").casefold()
-        if any(word in text for word in ("transfer", "card payment", "payment thank you")):
-            kind = "transfer"
-        elif "refund" in text or "reversal" in text:
-            kind = "refund"
-        elif "interest" in text:
-            kind = "interest"
-        elif amount < 0:
-            kind = "expense"
-        elif amount > 0:
-            kind = "income"
-        else:
-            kind = "pending"
-        counts[kind] += 1
-        saved.append(
-            {
-                "line": i,
-                "date": day(row["date"]),
-                "account": row["account"],
-                "currency": row["currency"].upper(),
-                "amount": str(amount),
-                "kind": kind,
-                "description": row["description"][:180],
-            }
-        )
-    with db("finance") as c:
-        schema(c)
-        c.execute(
-            "CREATE TABLE IF NOT EXISTS bank(line INTEGER, source TEXT, payload TEXT, PRIMARY KEY(source,line))"
-        )
-        h = digest(p.read_bytes())
-        c.execute("DELETE FROM bank WHERE source=?", (h,))
-        for row in saved:
-            c.execute("INSERT INTO bank VALUES(?,?,?)", (row["line"], h, json.dumps(row)))
-    return {
-        "status": "imported",
-        "source": h,
-        "counts": counts,
-        "pending": counts["pending"],
-        "rows": saved[: bounded(50)],
-    }
+def monthly_returns(intervals):
+    """Chain daily returns into calendar months: [{"month": "2026-01", "return": "0.0123"}, ...]."""
+    months = {}
+    for i in intervals:
+        months[i["to"][:7]] = months.get(i["to"][:7], Decimal(1)) * (1 + dec(i["interval_return"]))
+    return [{"month": m, "return": str(round(level - 1, 6))} for m, level in sorted(months.items())]
 
 
 def sync(start=None, end=None):
@@ -1232,13 +1212,14 @@ def sync(start=None, end=None):
     out = []
     if not queries:
         raise ValueError("configure flex_queries")
-    for q in queries:
+    for n, q in enumerate(queries):
+        if n:
+            time.sleep(7)  # IBKR limits how often statements may be requested
         token = operator_env(q["token_env"])
         qid = operator_env(q["query_env"])
         if not token or not qid:
             raise ValueError("missing configured Flex environment variables")
         out.append(import_xml(fetch_flex(qid, token, start, end)))
-        time.sleep(7)
     return out
 
 

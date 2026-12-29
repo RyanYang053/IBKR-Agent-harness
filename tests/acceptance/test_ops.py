@@ -74,4 +74,8 @@ def test_O04_legacy_db_migration_idempotent(isolated_env):
 
 def test_O05_cli_help_and_headless_dashboard_smoke(isolated_env):
     r = subprocess.run([sys.executable, "-m", "personal_agent.cli", "--help"], capture_output=True, text=True)
-    assert r.returncode == 0 and "shadow-check" in r.stdout
+    assert r.returncode == 0 and "doctor" in r.stdout
+    r = subprocess.run(
+        [sys.executable, "-m", "personal_agent.cli", "shadow-check", "--help"], capture_output=True, text=True
+    )
+    assert r.returncode == 0

@@ -658,7 +658,7 @@ def run_workflow(workflow_id, params=None, resume_run_id=None):
             _ckpt(
                 "six_point_pre_trade_gate",
                 "pre_trade_gate",
-                decision.evaluate_trade_gate(sym, act, amt, acct),
+                decision.evaluate_trade_gate(sym, act, amt, acct, str(p.get("falsifier") or "")),
             )
         gate = ckpt["pre_trade_gate"]
         if "portfolio_stress_context" not in ckpt:
@@ -987,7 +987,7 @@ def run_workflow(workflow_id, params=None, resume_run_id=None):
             _ckpt(
                 "4_red_team_and_mistake_guardrails",
                 "4_red_team_and_gate",
-                decision.evaluate_trade_gate(sym, act, amt, acct),
+                decision.evaluate_trade_gate(sym, act, amt, acct, str(p.get("falsifier") or "")),
             )
         if "5_policy_compliance" not in ckpt:
             _ckpt(
