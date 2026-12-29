@@ -3,8 +3,10 @@
 Network is limited to replaying recorded public SEC CompanyFacts bytes.
 No brokerage credentials, no order calls, and no live-entitlement claims.
 """
+
 from __future__ import annotations
 
+import gzip
 import hashlib
 import importlib
 import json
@@ -13,7 +15,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
-from datetime import date
+from datetime import UTC, date
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -30,17 +32,33 @@ SEC_SHA256 = {
 SEC_CIK = {"MSFT": "0000789019", "WMT": "0000104169"}
 
 
+def _sec_bytes(symbol):
+    """The recorded SEC response, stored gzipped; SEC_SHA256 pins the uncompressed bytes."""
+    return gzip.decompress((SEC_DIR / f"{symbol}_companyfacts.json.gz").read_bytes())
+
+
 def _cli(env, *args):
     return subprocess.run(
         [sys.executable, "-m", "personal_agent.cli", *args],
-        cwd=ROOT, env=env, capture_output=True, text=True, timeout=120,
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
 
 
 def _base_env(home: Path, config_path: Path):
     env = os.environ.copy()
-    for key in ("IBKR_FLEX_TOKEN", "IBKR_FLEX_QUERY_ID", "ALPACA_API_KEY", "ALPACA_API_SECRET",
-                "FINNHUB_API_KEY", "FRED_API_KEY", "INVESTMENT_OS_PUBLIC_ONLY"):
+    for key in (
+        "IBKR_FLEX_TOKEN",
+        "IBKR_FLEX_QUERY_ID",
+        "ALPACA_API_KEY",
+        "ALPACA_API_SECRET",
+        "FINNHUB_API_KEY",
+        "FRED_API_KEY",
+        "INVESTMENT_OS_PUBLIC_ONLY",
+    ):
         env.pop(key, None)
     env["PERSONAL_AGENT_HOME"] = str(home)
     env["PERSONAL_AGENT_CONFIG"] = str(config_path)
@@ -49,27 +67,36 @@ def _base_env(home: Path, config_path: Path):
 
 
 def _write_config(path: Path, accounts):
-    path.write_text(json.dumps({
-        "timezone": "America/Toronto",
-        "knowledge_roots": [],
-        "finance": {
-            "accounts": accounts,
-            "account_tax_types": {"margin": "taxable", "tfsa": "tfsa", "rrsp": "rrsp"},
-            "account_constraints": {"margin": {"allow_margin": True}, "tfsa": {"allow_margin": False}, "rrsp": {"allow_margin": False}},
-            "base_currency": "CAD",
-            "flex_queries": [],
-            "max_snapshot_age_days": 10,
-        },
-        "market": {
-            "watchlist": ["QQQ"],
-            "alpaca_key_env": "DO_NOT_SET_ALPACA_KEY",
-            "alpaca_secret_env": "DO_NOT_SET_ALPACA_SECRET",
-            "finnhub_key_env": "DO_NOT_SET_FINNHUB_KEY",
-            "fred_key_env": "DO_NOT_SET_FRED_KEY",
-            "edgar_contact": "qa@example.com",
-        },
-        "policy": {"max_tool_rows": 200, "max_file_bytes": 20000000},
-    }), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {
+                "timezone": "America/Toronto",
+                "knowledge_roots": [],
+                "finance": {
+                    "accounts": accounts,
+                    "account_tax_types": {"margin": "taxable", "tfsa": "tfsa", "rrsp": "rrsp"},
+                    "account_constraints": {
+                        "margin": {"allow_margin": True},
+                        "tfsa": {"allow_margin": False},
+                        "rrsp": {"allow_margin": False},
+                    },
+                    "base_currency": "CAD",
+                    "flex_queries": [],
+                    "max_snapshot_age_days": 10,
+                },
+                "market": {
+                    "watchlist": ["QQQ"],
+                    "alpaca_key_env": "DO_NOT_SET_ALPACA_KEY",
+                    "alpaca_secret_env": "DO_NOT_SET_ALPACA_SECRET",
+                    "finnhub_key_env": "DO_NOT_SET_FINNHUB_KEY",
+                    "fred_key_env": "DO_NOT_SET_FRED_KEY",
+                    "edgar_contact": "qa@example.com",
+                },
+                "policy": {"max_tool_rows": 200, "max_file_bytes": 20000000},
+            }
+        ),
+        encoding="utf-8",
+    )
 
 
 @pytest.fixture
@@ -83,30 +110,60 @@ def workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("PERSONAL_AGENT_CONFIG", str(cfg))
     monkeypatch.setenv("INVESTMENT_OS_PUBLIC_ONLY", "0")
     monkeypatch.delenv("INVESTMENT_OS_PUBLIC_ONLY")
-    import personal_agent.core as core
-    import personal_agent.finance as finance
-    import personal_agent.market as market
-    import personal_agent.decision as decision
-    import personal_agent.quant as quant
     import personal_agent.broker as broker
-    import personal_agent.ops as ops
+    import personal_agent.core as core
+    import personal_agent.decision as decision
+    import personal_agent.finance as finance
     import personal_agent.knowledge as knowledge
+    import personal_agent.market as market
+    import personal_agent.ops as ops
+    import personal_agent.quant as quant
+
     for mod in (core, finance, market, decision, quant, broker, ops, knowledge):
         importlib.reload(mod)
     policy = tmp_path / "config"
     policy.mkdir()
-    (policy / "investment_policy.example.json").write_text(json.dumps({
-        "core_symbols": ["QQQ"], "core_benchmark": "QQQ", "core_min_weight": 0,
-        "tactical_max_weight": 10, "min_cash_reserve": 0, "max_single_stock_weight": 10,
-        "max_correlated_cluster_weight": 10, "max_economic_leverage": 10,
-        "max_gross_economic_leverage": 10, "max_drawdown_budget": -0.9, "approval_ttl_hours": 48,
-        "account_constraints": {"tfsa": {"allow_margin": False}, "margin": {"allow_margin": True}, "rrsp": {"allow_margin": False}},
-    }), encoding="utf-8")
+    (policy / "investment_policy.example.json").write_text(
+        json.dumps(
+            {
+                "core_symbols": ["QQQ"],
+                "core_benchmark": "QQQ",
+                "core_min_weight": 0,
+                "tactical_max_weight": 10,
+                "min_cash_reserve": 0,
+                "max_single_stock_weight": 10,
+                "max_correlated_cluster_weight": 10,
+                "max_economic_leverage": 10,
+                "max_gross_economic_leverage": 10,
+                "max_drawdown_budget": -0.9,
+                "approval_ttl_hours": 48,
+                "account_constraints": {
+                    "tfsa": {"allow_margin": False},
+                    "margin": {"allow_margin": True},
+                    "rrsp": {"allow_margin": False},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setattr(quant, "ROOT", tmp_path)
-    with patch("urllib.request.urlopen", side_effect=AssertionError("offline workflow attempted outbound HTTP")):
-        yield {"home": home, "cfg": cfg, "env": env, "root": tmp_path, "finance": finance,
-               "market": market, "decision": decision, "quant": quant, "broker": broker,
-               "ops": ops, "knowledge": knowledge, "core": core}
+    with patch(
+        "urllib.request.urlopen", side_effect=AssertionError("offline workflow attempted outbound HTTP")
+    ):
+        yield {
+            "home": home,
+            "cfg": cfg,
+            "env": env,
+            "root": tmp_path,
+            "finance": finance,
+            "market": market,
+            "decision": decision,
+            "quant": quant,
+            "broker": broker,
+            "ops": ops,
+            "knowledge": knowledge,
+            "core": core,
+        }
 
 
 def _flex_today() -> str:
@@ -118,7 +175,8 @@ def _write_flex(path: Path, include_option=True):
     option = ""
     if include_option:
         option = f'<OpenPosition levelOfDetail="SUMMARY" reportDate="{d}" conid="9001" currency="CAD" symbol="QAOPT" assetCategory="OPT" position="1" positionValue="0" costBasisMoney="150"/>'
-    path.write_text(f"""<?xml version="1.0"?>
+    path.write_text(
+        f"""<?xml version="1.0"?>
 <FlexQueryResponse>
   <FlexStatements>
     <FlexStatement accountId="U_E2E_M" fromDate="{d}" toDate="{d}" whenGenerated="{d};120000">
@@ -138,7 +196,9 @@ def _write_flex(path: Path, include_option=True):
     </FlexStatement>
   </FlexStatements>
 </FlexQueryResponse>
-""", encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
 
 
 def test_flex_import_snapshot_risk_trade_and_policy(workspace):
@@ -158,9 +218,16 @@ def test_flex_import_snapshot_risk_trade_and_policy(workspace):
     assert isinstance(risk, dict)
     assert risk.get("price_freshness", "unavailable") != "live"
     trade = {
-        "symbol": "QAEQ", "conid": "5001", "account": "margin", "action": "BUY",
-        "asset": "STK", "currency": "CAD", "quantity": "2", "price_per_unit": "100",
-        "amount_base": "200", "estimated_fees_base": "1",
+        "symbol": "QAEQ",
+        "conid": "5001",
+        "account": "margin",
+        "action": "BUY",
+        "asset": "STK",
+        "currency": "CAD",
+        "quantity": "2",
+        "price_per_unit": "100",
+        "amount_base": "200",
+        "estimated_fees_base": "1",
     }
     sim = workspace["quant"].simulate_allocation(snap, proposed_trades=[trade])
     assert sim.accounts[0].cash == Decimal("8799")
@@ -175,16 +242,23 @@ def test_flex_import_snapshot_risk_trade_and_policy(workspace):
 def test_recorded_sec_filings_pit_ttm_valuation_and_discovery(workspace):
     market = workspace["market"]
     for sym, sha in SEC_SHA256.items():
-        raw = (SEC_DIR / f"{sym}_companyfacts.json").read_bytes()
+        raw = _sec_bytes(sym)
         assert hashlib.sha256(raw).hexdigest() == sha
         payload = json.loads(raw)
-        with patch.object(market, "_cik", return_value=SEC_CIK[sym]), patch.object(market, "_request", return_value=payload):
+        with (
+            patch.object(market, "_cik", return_value=SEC_CIK[sym]),
+            patch.object(market, "_request", return_value=payload),
+        ):
             loaded = market.sync_filings(sym)
         assert loaded["status"] == "ok" and loaded["pit_facts"] > 0
 
-    wmt = json.loads((SEC_DIR / "WMT_companyfacts.json").read_text(encoding="utf-8"))
+    wmt = json.loads(_sec_bytes("WMT"))
     rev_rows = wmt["facts"]["us-gaap"]["Revenues"]["units"]["USD"]
-    fy = next(r for r in rev_rows if r.get("fp") == "FY" and r.get("end") == "2026-01-31" and r.get("form") == "10-K")
+    fy = next(
+        r
+        for r in rev_rows
+        if r.get("fp") == "FY" and r.get("end") == "2026-01-31" and r.get("form") == "10-K"
+    )
     assert fy["val"] == 713163000000 and fy["accn"] == "0000104169-26-000055"
     assert fy["end"].endswith("-01-31")
     before = market.get_facts_pit("WMT", as_of="2026-03-12", period="FY2026")["facts"]
@@ -194,16 +268,39 @@ def test_recorded_sec_filings_pit_ttm_valuation_and_discovery(workspace):
     assert got["value"] == 713163000000
 
     ocf_rows = wmt["facts"]["us-gaap"]["NetCashProvidedByUsedInOperatingActivities"]["units"]["USD"]
-    q1 = next(r for r in ocf_rows if r.get("fy") == 2026 and r.get("fp") == "Q1" and r.get("end") == "2025-04-30" and r.get("form") == "10-Q")
-    h1 = next(r for r in ocf_rows if r.get("fy") == 2026 and r.get("fp") == "Q2" and r.get("end") == "2025-07-31" and r.get("form") == "10-Q")
+    q1 = next(
+        r
+        for r in ocf_rows
+        if r.get("fy") == 2026
+        and r.get("fp") == "Q1"
+        and r.get("end") == "2025-04-30"
+        and r.get("form") == "10-Q"
+    )
+    h1 = next(
+        r
+        for r in ocf_rows
+        if r.get("fy") == 2026
+        and r.get("fp") == "Q2"
+        and r.get("end") == "2025-07-31"
+        and r.get("form") == "10-Q"
+    )
     expected_q2 = h1["val"] - q1["val"]
     assert expected_q2 == 12941000000
-    ocf = [f for f in market.get_facts_pit("WMT", as_of="2026-03-20")["facts"] if f["concept"] == "OperatingCashFlow" and f["value"] == expected_q2]
+    ocf = [
+        f
+        for f in market.get_facts_pit("WMT", as_of="2026-03-20")["facts"]
+        if f["concept"] == "OperatingCashFlow" and f["value"] == expected_q2
+    ]
     assert ocf, "YTD operating cash flow was not converted to the standalone quarter"
 
-    msft = json.loads((SEC_DIR / "MSFT_companyfacts.json").read_text(encoding="utf-8"))
-    ms_rev = next(r for r in msft["facts"]["us-gaap"]["RevenueFromContractWithCustomerExcludingAssessedTax"]["units"]["USD"]
-                  if r.get("fp") == "FY" and r.get("end") == "2026-06-30" and r.get("form") == "10-K")
+    msft = json.loads(_sec_bytes("MSFT"))
+    ms_rev = next(
+        r
+        for r in msft["facts"]["us-gaap"]["RevenueFromContractWithCustomerExcludingAssessedTax"]["units"][
+            "USD"
+        ]
+        if r.get("fp") == "FY" and r.get("end") == "2026-06-30" and r.get("form") == "10-K"
+    )
     assert ms_rev["end"].endswith("-06-30") and ms_rev["val"] == 331839000000
     ms_facts = market.get_facts_pit("MSFT", as_of="2026-07-29", period="FY2026")["facts"]
     assert next(f for f in ms_facts if f["concept"] == "Revenue")["value"] == 331839000000
@@ -224,13 +321,28 @@ def test_research_committee_approval_journal_and_restart(workspace):
     flex = workspace["root"] / "flex.xml"
     _write_flex(flex, include_option=False)
     assert _cli(workspace["env"], "import-flex", str(flex)).returncode == 0
-    thesis = _cli(workspace["env"], "upsert-thesis", "QAEQ", "--pillars", "Synthetic quality compounder", "--breakers", "two declines in operating cash flow")
+    thesis = _cli(
+        workspace["env"],
+        "upsert-thesis",
+        "QAEQ",
+        "--pillars",
+        "Synthetic quality compounder",
+        "--breakers",
+        "two declines in operating cash flow",
+    )
     assert thesis.returncode == 0, thesis.stderr
-    params = json.dumps({
-        "symbol": "QAEQ", "action": "BUY", "amount_base": "100", "account": "margin",
-        "revenue_t0": "1000", "shares": "10", "falsifier": "Operating cash flow declines for two reports",
-        "thesis": "Synthetic committee case",
-    })
+    params = json.dumps(
+        {
+            "symbol": "QAEQ",
+            "action": "BUY",
+            "amount_base": "100",
+            "account": "margin",
+            "revenue_t0": "1000",
+            "shares": "10",
+            "falsifier": "Operating cash flow declines for two reports",
+            "thesis": "Synthetic committee case",
+        }
+    )
     staged = _cli(workspace["env"], "run-workflow", "investment_committee_memo", "--params", params)
     assert staged.returncode == 0, staged.stderr
     body = json.loads(staged.stdout)
@@ -241,38 +353,65 @@ def test_research_committee_approval_journal_and_restart(workspace):
     again = _cli(workspace["env"], "approve", run_id, "--note", "QA human approval")
     assert again.returncode == 0
     assert json.loads(again.stdout)["status"] == "completed"
-    probe = subprocess.run([sys.executable, "-c",
-        "import os,sqlite3,sys; c=sqlite3.connect(os.environ['PERSONAL_AGENT_HOME']+'/knowledge.sqlite3');"
-        "print(c.execute('select count(*) from memory where approval_run_id=?',(sys.argv[1],)).fetchone()[0])",
-        run_id], cwd=ROOT, env=workspace["env"], capture_output=True, text=True, timeout=30)
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os,sqlite3,sys; c=sqlite3.connect(os.environ['PERSONAL_AGENT_HOME']+'/knowledge.sqlite3');"
+            "print(c.execute('select count(*) from memory where approval_run_id=?',(sys.argv[1],)).fetchone()[0])",
+            run_id,
+        ],
+        cwd=ROOT,
+        env=workspace["env"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
     assert probe.returncode == 0, probe.stderr
     assert probe.stdout.strip() == "1"
 
 
 def test_concurrent_approval_commits_one_journal(workspace):
     ops = workspace["ops"]
-    wf = ops.run_workflow("equity_valuation_and_expectations", {
-        "symbol": "QQQ", "propose_thesis": "Synthetic thesis", "falsifier": "Revenue declines twice",
-    })
+    wf = ops.run_workflow(
+        "equity_valuation_and_expectations",
+        {
+            "symbol": "QQQ",
+            "propose_thesis": "Synthetic thesis",
+            "falsifier": "Revenue declines twice",
+        },
+    )
     errors = []
+
     def _approve():
         try:
             ops.approve_workflow(wf["run_id"], "QA concurrent")
         except Exception as exc:
             errors.append(type(exc).__name__)
+
     threads = [threading.Thread(target=_approve) for _ in range(2)]
     for t in threads:
         t.start()
     for t in threads:
         t.join(10)
     with workspace["core"].db("knowledge") as c:
-        count = c.execute("SELECT COUNT(*) FROM memory WHERE approval_run_id=?", (wf["run_id"],)).fetchone()[0]
+        count = c.execute("SELECT COUNT(*) FROM memory WHERE approval_run_id=?", (wf["run_id"],)).fetchone()[
+            0
+        ]
     assert count == 1
     assert all(name in {"ValueError", "OperationalError"} for name in errors) or errors == []
 
 
-def _install_fake_tws(monkeypatch, *, partial=False, delta=0.5, usd_account=True,
-                      entitlement_denied=False, fail_connect_times=0, drop_after_connect=False):
+def _install_fake_tws(
+    monkeypatch,
+    *,
+    partial=False,
+    delta=0.5,
+    usd_account=True,
+    entitlement_denied=False,
+    fail_connect_times=0,
+    drop_after_connect=False,
+):
     mod_cl = type(sys)("ibapi.client")
     mod_wr = type(sys)("ibapi.wrapper")
     mod_ct = type(sys)("ibapi.contract")
@@ -409,7 +548,9 @@ def test_broker_callbacks_freshness_and_risk_fingerprint(workspace, monkeypatch)
     assert opt.delta == Decimal("0.5") and opt.underlying_price == Decimal("100")
     nav = float(enriched.nav)
     expected = (1 * 100 * 100 * 1 * 0.5) / nav
-    policy = workspace["quant"].evaluate_policy(enriched, mode="AUDIT", risk_context={"twr": None, "max_drawdown": "0"})
+    policy = workspace["quant"].evaluate_policy(
+        enriched, mode="AUDIT", risk_context={"twr": None, "max_drawdown": "0"}
+    )
     assert abs(policy["exposure_summary"]["options_delta_equiv_weight"] - expected) < 1e-9
     first_hash = enriched.snapshot_id
 
@@ -418,7 +559,9 @@ def test_broker_callbacks_freshness_and_risk_fingerprint(workspace, monkeypatch)
     changed = broker.enrich_snapshot_with_broker(base)
     assert changed.snapshot_id != first_hash
     assert next(p for p in changed.positions if p.conid == "9001").delta == Decimal("0.25")
-    policy2 = workspace["quant"].evaluate_policy(changed, mode="AUDIT", risk_context={"twr": None, "max_drawdown": "0"})
+    policy2 = workspace["quant"].evaluate_policy(
+        changed, mode="AUDIT", risk_context={"twr": None, "max_drawdown": "0"}
+    )
     assert abs(policy2["exposure_summary"]["options_delta_equiv_weight"] - expected / 2) < 1e-9
     usd = next(a for a in changed.accounts if a.account == "rrsp")
     assert usd.buying_power is None
@@ -430,7 +573,9 @@ def test_scheduled_monitor_failure_retry_report_and_restore(workspace):
     _write_flex(flex)
     assert _cli(workspace["env"], "import-flex", str(flex)).returncode == 0
     ops = workspace["ops"]
-    with patch.object(workspace["decision"], "discover_opportunities", side_effect=RuntimeError("injected monitor failure")):
+    with patch.object(
+        workspace["decision"], "discover_opportunities", side_effect=RuntimeError("injected monitor failure")
+    ):
         failed = ops.run_daily_monitoring()
     assert failed["status"] == "error" and failed["error"] == "RuntimeError"
     cli_failed = _cli(workspace["env"], "run-monitoring")
@@ -462,7 +607,7 @@ def test_shadow_and_live_gates_stay_external(workspace):
 
 
 def test_broker_disconnect_retry_entitlement_and_stale_last_good(workspace, monkeypatch):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     broker = workspace["broker"]
     finance = workspace["finance"]
@@ -480,7 +625,9 @@ def test_broker_disconnect_retry_entitlement_and_stale_last_good(workspace, monk
 
     _install_fake_tws(monkeypatch, fail_connect_times=0)
     recovered = broker.sync_broker_live()
-    assert recovered["status"] == "ok" and recovered["live_verified"] is True and recovered["positions"] == 100
+    assert (
+        recovered["status"] == "ok" and recovered["live_verified"] is True and recovered["positions"] == 100
+    )
     enriched = finance.decision_snapshot()
     assert enriched.snapshot_id != base.snapshot_id
     greeks = broker.broker_state_for_risk()["greeks"]
@@ -492,30 +639,52 @@ def test_broker_disconnect_retry_entitlement_and_stale_last_good(workspace, monk
     assert any("354" in str(x) for x in denied.get("incomplete_callbacks") or [])
     assert finance.decision_snapshot().snapshot_id == base.snapshot_id
 
-    mid = (datetime.now(timezone.utc) - timedelta(hours=5)).isoformat()
+    mid = (datetime.now(UTC) - timedelta(hours=5)).isoformat()
     broker._persist_broker_snapshot(
-        "ibkr_tws_readonly", mid,
+        "ibkr_tws_readonly",
+        mid,
         {"U_E2E_M": {"BuyingPower": "99999", "currency": "CAD"}},
-        [{"accountId": "U_E2E_M", "conid": "9001", "symbol": "QAOPT", "asset": "OPT",
-          "currency": "CAD", "position": "1", "multiplier": "100"}],
+        [
+            {
+                "accountId": "U_E2E_M",
+                "conid": "9001",
+                "symbol": "QAOPT",
+                "asset": "OPT",
+                "currency": "CAD",
+                "position": "1",
+                "multiplier": "100",
+            }
+        ],
         {"9001": {"delta": 0.9, "underlying_price": 100, "status": "live"}},
         {"equities_live": True, "options_greeks_live": True},
-        capture_status="ok", live_verified=True,
+        capture_status="ok",
+        live_verified=True,
     )
     mid_decision = finance.decision_snapshot(max_broker_age_seconds=300)
     assert mid_decision.snapshot_id == base.snapshot_id
     mid_reconcile = broker.reconcile_live_to_flex()
     assert mid_reconcile["status"] != "reconciled"
 
-    ancient = (datetime.now(timezone.utc) - timedelta(hours=40)).isoformat()
+    ancient = (datetime.now(UTC) - timedelta(hours=40)).isoformat()
     broker._persist_broker_snapshot(
-        "ibkr_tws_readonly", ancient,
+        "ibkr_tws_readonly",
+        ancient,
         {"U_E2E_M": {"BuyingPower": "99999", "currency": "CAD"}},
-        [{"accountId": "U_E2E_M", "conid": "9001", "symbol": "QAOPT", "asset": "OPT",
-          "currency": "CAD", "position": "1", "multiplier": "100"}],
+        [
+            {
+                "accountId": "U_E2E_M",
+                "conid": "9001",
+                "symbol": "QAOPT",
+                "asset": "OPT",
+                "currency": "CAD",
+                "position": "1",
+                "multiplier": "100",
+            }
+        ],
         {"9001": {"delta": 0.9, "underlying_price": 100, "status": "live"}},
         {"equities_live": True, "options_greeks_live": True},
-        capture_status="ok", live_verified=True,
+        capture_status="ok",
+        live_verified=True,
     )
     stale_decision = finance.decision_snapshot(max_broker_age_seconds=300)
     assert stale_decision.snapshot_id == base.snapshot_id
@@ -535,9 +704,12 @@ def test_sec_filings_to_committee_decision_chain(workspace):
     _write_flex(flex, include_option=False)
     assert _cli(workspace["env"], "import-flex", str(flex)).returncode == 0
 
-    raw = (SEC_DIR / "WMT_companyfacts.json").read_bytes()
+    raw = _sec_bytes("WMT")
     assert hashlib.sha256(raw).hexdigest() == SEC_SHA256["WMT"]
-    with patch.object(market, "_cik", return_value=SEC_CIK["WMT"]), patch.object(market, "_request", return_value=json.loads(raw)):
+    with (
+        patch.object(market, "_cik", return_value=SEC_CIK["WMT"]),
+        patch.object(market, "_request", return_value=json.loads(raw)),
+    ):
         synced = market.sync_filings("WMT")
     assert synced["status"] == "ok" and synced["pit_facts"] > 0
     ttm = market.compute_ttm_and_ratios("WMT", as_of="2026-03-20")
@@ -550,24 +722,36 @@ def test_sec_filings_to_committee_decision_chain(workspace):
     assert missing["status"] in {"ok", "insufficient_data", "no_compelling_opportunity"}
     excluded = missing.get("excluded") or []
     assert any(row.get("symbol") == "MISSINGDATA" for row in excluded) or missing["status"] != "ok"
-    assert not any(row.get("symbol") == "MISSINGDATA" and row.get("fcf_growth") == 0 for row in missing.get("candidates") or [])
+    assert not any(
+        row.get("symbol") == "MISSINGDATA" and row.get("fcf_growth") == 0
+        for row in missing.get("candidates") or []
+    )
     if ttm.get("status") == "ok" and (ttm.get("ttm_metrics") or {}).get("revenue"):
         rev = str(ttm["ttm_metrics"]["revenue"])
     else:
         rev = "713163000000"
-    wf = ops.run_workflow("investment_committee_memo", {
-        "symbol": "WMT", "action": "BUY", "amount_base": "100", "account": "margin",
-        "revenue_t0": rev, "shares": "1000",
-        "falsifier": "Operating cash flow declines for two consecutive reports",
-        "thesis": "Recorded SEC CompanyFacts offline committee case",
-        "research_complete": True,
-    })
+    wf = ops.run_workflow(
+        "investment_committee_memo",
+        {
+            "symbol": "WMT",
+            "action": "BUY",
+            "amount_base": "100",
+            "account": "margin",
+            "revenue_t0": rev,
+            "shares": "1000",
+            "falsifier": "Operating cash flow declines for two consecutive reports",
+            "thesis": "Recorded SEC CompanyFacts offline committee case",
+            "research_complete": True,
+        },
+    )
     assert wf["status"] == "awaiting_approval"
     assert len(wf["completed_steps"]) >= 5
     approved = ops.approve_workflow(wf["run_id"], "SEC chain human approval")
     assert approved["status"] == "completed"
     with workspace["core"].db("knowledge") as c:
-        journals = c.execute("SELECT COUNT(*) FROM memory WHERE approval_run_id=?", (wf["run_id"],)).fetchone()[0]
+        journals = c.execute(
+            "SELECT COUNT(*) FROM memory WHERE approval_run_id=?", (wf["run_id"],)
+        ).fetchone()[0]
     assert journals == 1
     restarted = ops.get_workflow_run(wf["run_id"])
     assert restarted["status"] == "completed"

@@ -1,4 +1,0 @@
-COMMAND: /home/user/venv-h/bin/python -m pytest tests/acceptance -q --strict-markers --strict-config -p no:cacheprovider --junitxml=/home/user/work/h/validation/evidence/acceptance.xml
-....................................................                     [100%]
---- generated xml file: /home/user/work/h/validation/evidence/acceptance.xml ---
-52 passed in 4.84s
