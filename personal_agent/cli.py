@@ -81,7 +81,15 @@ def _init(a):
         found = _m("finance").describe_statement(a.statement)
         cfg["finance"].update(found)
     core.write_default_config(path, force=a.force, content=cfg)
-    result = {"status": "created", "config": str(path), "data_dir": str(core.home())}
+    policy = path.with_name("investment_policy.json")
+    if not policy.exists():
+        policy.write_text(json.dumps(_m("quant").DEFAULT_POLICY, indent=2) + "\n", encoding="utf-8")
+    result = {
+        "status": "created",
+        "config": str(path),
+        "your_limits": str(policy),
+        "data_dir": str(core.home()),
+    }
     if core.config_path() != path:
         result["note"] = f"Set PERSONAL_AGENT_CONFIG={path} so ibkr-agent uses this file."
     elif found:
@@ -90,6 +98,7 @@ def _init(a):
     result["next_steps"] = (
         [
             "Check the account names and tax types above; edit the config if one is wrong.",
+            "Set your own limits in investment_policy.json.",
             "ibkr-agent portfolio",
             "ibkr-agent dashboard",
         ]
@@ -266,6 +275,11 @@ COMMANDS = {
         "Download and import statements with your Flex token.",
         lambda a: _m("finance").sync(a.start, a.end),
         (arg("--start"), arg("--end")),
+    ),
+    "rebuild": Command(
+        "Ledger",
+        "Read your stored statements again, after an update that understands more of them.",
+        lambda a: _m("finance").rebuild(),
     ),
     "portfolio": Command(
         "Ledger", "Net asset value, cash and positions.", lambda a: _m("finance").portfolio()
@@ -646,6 +660,11 @@ def _emit(command, result, a):
 
 
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(
+                encoding="utf-8", errors="replace"
+            )  # Windows pipes default to a legacy code page
     a = build_parser().parse_args(argv)
     command = COMMANDS[a.command]
     if a.demo and a.command not in {"demo", "dashboard", "mcp"}:

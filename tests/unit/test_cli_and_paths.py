@@ -19,6 +19,23 @@ def test_example_config_matches_init_template():
     assert example == core.DEFAULT_CONFIG
 
 
+def test_example_policy_matches_the_built_in_one():
+    from personal_agent import quant
+
+    example = core.ROOT / "config" / "investment_policy.example.json"
+    assert json.loads(example.read_text(encoding="utf-8")) == quant.DEFAULT_POLICY
+
+
+def test_init_writes_an_editable_policy_and_keeps_an_existing_one(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PERSONAL_AGENT_CONFIG", str(tmp_path / "personal.json"))
+    policy = tmp_path / "investment_policy.json"
+    assert run(capsys, "init")[0] == 0
+    assert json.loads(policy.read_text(encoding="utf-8"))["max_single_stock_weight"] == 0.15
+    policy.write_text('{"max_single_stock_weight": 0.05}', encoding="utf-8")
+    assert run(capsys, "init", "--force")[0] == 0
+    assert "0.05" in policy.read_text(encoding="utf-8")
+
+
 def test_missing_config_gives_actionable_error(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PERSONAL_AGENT_CONFIG", str(tmp_path / "nope.json"))
     with pytest.raises(core.ConfigNotFoundError, match="ibkr-agent init"):

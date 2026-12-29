@@ -1,0 +1,16 @@
+{
+  "name": "ibkr-agent-harness",
+  "version": "1.0.0",
+  "description": "Ask Claude about your Interactive Brokers portfolio: returns without deposits, risk, Canadian tax and your own limits. Runs locally, read-only.",
+  "author": { "name": "Ryan Yang", "url": "https://github.com/RyanYang053" },
+  "homepage": "https://github.com/RyanYang053/IBKR-Agent-harness",
+  "repository": "https://github.com/RyanYang053/IBKR-Agent-harness",
+  "license": "MIT",
+  "keywords": ["interactive-brokers", "portfolio", "mcp", "tax", "risk"],
+  "mcpServers": {
+    "ibkr": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/RyanYang053/IBKR-Agent-harness", "ibkr-agent", "mcp", "serve"]
+    }
+  }
+}

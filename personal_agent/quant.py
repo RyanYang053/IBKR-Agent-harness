@@ -146,31 +146,62 @@ def _policy_candidates():
     ]
 
 
+# The limits `ibkr-agent init` writes next to the config. config/investment_policy.example.json is a copy.
+DEFAULT_POLICY = {
+    "return_objective_annual": 0.15,
+    "investment_horizon_years": 10,
+    "core_benchmark": "QQQ",
+    "equity_risk_premium": 0.055,
+    "core_symbols": ["QQQ", "SPY", "VOO", "VTI", "VFV.TO", "XEQT.TO"],
+    "core_min_weight": 0.35,
+    "tactical_max_weight": 0.55,
+    "min_cash_reserve": 0.05,
+    "max_drawdown_budget": -0.25,
+    "max_economic_leverage": 1.2,
+    "max_gross_economic_leverage": 1.35,
+    "max_single_stock_weight": 0.15,
+    "max_correlated_cluster_weight": 0.3,
+    "rebalance_drift_band": 0.05,
+    "kelly_fraction": 0.25,
+    "robust_uncertainty_penalty": 0.5,
+    "risk_aversion_lambda": 3.0,
+    "approval_ttl_hours": 48,
+    "leveraged_etf_multipliers": {
+        "TQQQ": 3.0,
+        "UPRO": 3.0,
+        "SOXL": 3.0,
+        "FNGU": 3.0,
+        "QLD": 2.0,
+        "SSO": 2.0,
+        "USD": 2.0,
+        "SQQQ": -3.0,
+        "SDS": -2.0,
+        "SH": -1.0,
+    },
+    "account_constraints": {
+        "tfsa": {
+            "allow_margin": False,
+            "allow_short_options": False,
+            "preferred_assets": "high-growth low-dividend compounders and core index ETFs",
+            "avoid": "high-yield US dividend stocks (unrecoverable 15% IRS "
+            "withholding) and speculative loss-prone trades "
+            "(non-deductible losses)",
+        },
+        "taxable": {
+            "allow_margin": False,
+            "preferred_assets": "tactical positions, US dividend payers "
+            "(foreign tax credit eligible), and "
+            "tax-loss harvestable sleeves",
+        },
+    },
+}
+
+
 def load_policy():
     for target in _policy_candidates():
         if target.exists():
             return json.loads(target.read_text(encoding="utf-8"))
-    return {
-        "return_objective_annual": 0.15,
-        "investment_horizon_years": 10,
-        "core_benchmark": "QQQ",
-        "equity_risk_premium": 0.055,
-        "core_symbols": ["QQQ", "SPY"],
-        "core_min_weight": 0.35,
-        "tactical_max_weight": 0.55,
-        "min_cash_reserve": 0.05,
-        "max_drawdown_budget": -0.25,
-        "max_economic_leverage": 1.20,
-        "max_gross_economic_leverage": 1.35,
-        "max_single_stock_weight": 0.15,
-        "max_correlated_cluster_weight": 0.30,
-        "rebalance_drift_band": 0.05,
-        "kelly_fraction": 0.25,
-        "robust_uncertainty_penalty": 0.50,
-        "risk_aversion_lambda": 3.0,
-        "approval_ttl_hours": 48,
-        "leveraged_etf_multipliers": {"TQQQ": 3.0, "QLD": 2.0, "SQQQ": -3.0},
-    }
+    return json.loads(json.dumps(DEFAULT_POLICY))
 
 
 def policy_hash(pol=None):
@@ -483,8 +514,11 @@ def evaluate_policy(
         "breaches": breaches,
         "position_economic_exposures": pos_econ,
         "limitations": [
-            "Evaluated over canonical per-account, per-contract PortfolioSnapshot; option delta-notional requires quantity, multiplier, underlying_price, fx_rate_to_base, and delta."
-        ],
+            "Option exposure uses delta times the value of the underlying. Without a fresh TWS capture the delta is "
+            "estimated from the statement's closing marks with Black-Scholes; it is a daily figure, not a live one."
+        ]
+        if opt_wt
+        else [],
     }
 
 

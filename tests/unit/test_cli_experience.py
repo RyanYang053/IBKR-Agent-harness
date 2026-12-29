@@ -153,7 +153,8 @@ def names(**kw):
 def test_core_toolset_is_small_and_every_tool_is_annotated():
     small, full = names(toolset="core"), names()
     assert len(small) == 20 and set(small) < set(full)
-    assert [n for n, t in full.items() if not t.annotations.readOnlyHint] == ["run_investment_workflow"]
+    hints = {n: t.annotations.model_dump(by_alias=True)["readOnlyHint"] for n, t in full.items()}
+    assert [n for n, read_only in hints.items() if not read_only] == ["run_investment_workflow"]
 
 
 def test_public_server_has_no_private_tool_or_prompt():

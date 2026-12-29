@@ -21,6 +21,7 @@ tables; piped, it is JSON. Nothing here places, changes or cancels an order.
 | --- | --- |
 | `import-flex` | Import an IBKR Activity Flex statement (XML). |
 | `sync-flex` | Download and import statements with your Flex token. |
+| `rebuild` | Read your stored statements again, after an update that understands more of them. |
 | `portfolio` | Net asset value, cash and positions. |
 | `performance` | Time-weighted and money-weighted return, without deposits. |
 | `acb` | Canadian adjusted cost base, realized gains and superficial losses. |

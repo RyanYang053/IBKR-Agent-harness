@@ -41,6 +41,8 @@ def _ledger():
         )
     else:
         yield _check("Statement", "ok", held)
+    if old := finance.outdated_imports():
+        yield _check("Stored statements", "warn", f"{old} read by an older version", "ibkr-agent rebuild")
     perf = finance.performance()
     if perf.get("twr") is None:
         yield _check("Returns", "warn", (perf.get("limitations") or ["unavailable"])[-1])
@@ -137,7 +139,7 @@ def run():
                 "Policy",
                 "off",
                 "using the example limits",
-                f"Copy config/investment_policy.example.json to {path.parent / 'investment_policy.json'}.",
+                "ibkr-agent init --force --statement flex.xml writes one you can edit.",
             )
         )
         checks += _providers()

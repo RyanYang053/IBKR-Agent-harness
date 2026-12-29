@@ -11,6 +11,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+from . import greeks
 from .core import bounded, config, config_path, db, digest, home, now, operator_env, private_dir
 from .sessions import previous_session
 from .tax import SHELTERED, tax_bucket
@@ -126,6 +127,8 @@ RECORD_TAGS = {
     "corporate_action": "CorporateAction",
     "transfer": "Transfer",
 }
+# Raise this when import_xml starts to keep something it used to ignore; `rebuild` then has work to do.
+READER_VERSION = 2
 _DATE_PREFIX = re.compile(r"(\d{4})-?(\d{2})-?(\d{2})(?=$|[;,T ])")
 
 
@@ -165,10 +168,13 @@ def schema(c):
         ("cost_basis", "TEXT"),
         ("fx_rate", "TEXT"),
         ("multiplier", "TEXT"),
+        ("contract", "TEXT"),
     ):
         have = {row[1] for row in c.execute("PRAGMA table_info(positions)")}
         if name not in have:
             c.execute(f"ALTER TABLE positions ADD COLUMN {name} {typedef}")
+    if "reader" not in {row[1] for row in c.execute("PRAGMA table_info(imports)")}:
+        c.execute("ALTER TABLE imports ADD COLUMN reader INTEGER NOT NULL DEFAULT 1")
 
 
 _PRIVATE_ATTRS = {
@@ -202,6 +208,34 @@ def _record_id(node, category):
     return node.get(first) or (node.get(second) if second else None)
 
 
+def outdated_imports():
+    """How many statements were read by a version that kept less of them."""
+    with db("finance") as c:
+        schema(c)
+        return c.execute("SELECT count(*) FROM imports WHERE reader<?", (READER_VERSION,)).fetchone()[0]
+
+
+def rebuild():
+    """Read every stored statement again. The originals in ``raw/ibkr`` are never changed."""
+    files = sorted((home() / "raw" / "ibkr").glob("*.xml"))
+    if not files:
+        raise ValueError(f"no stored statements in {home() / 'raw' / 'ibkr'}")
+
+    def generated(path):
+        return max(
+            (s.get("whenGenerated") or "" for s in xml(path.read_bytes()).iter("FlexStatement")), default=""
+        )
+
+    done, failed = 0, []
+    for path in sorted(files, key=generated):  # oldest first, so the newest version of a day wins
+        try:
+            import_xml(path, again=True)
+            done += 1
+        except ValueError as exc:
+            failed.append({"file": path.name, "error": str(exc)})
+    return {"status": "ok" if not failed else "partial", "statements_read": done, "failed": failed}
+
+
 def describe_statement(path):
     """Read the accounts, their likely tax type and the base currency from a statement, for ``init``.
 
@@ -232,7 +266,7 @@ def describe_statement(path):
     return {"accounts": accounts, "account_tax_types": tax_types, "base_currency": currencies[0]}
 
 
-def import_xml(path):
+def import_xml(path, again=False):
     data = Path(path).read_bytes()
     h = digest(data)
     root = xml(data)
@@ -252,7 +286,7 @@ def import_xml(path):
     summary = []
     with db("finance") as c:
         schema(c)
-        if c.execute("SELECT 1 FROM imports WHERE hash=?", (h,)).fetchone():
+        if not again and c.execute("SELECT 1 FROM imports WHERE hash=?", (h,)).fetchone():
             return {"status": "already_imported", "source": h}
         generated = max((s.get("whenGenerated") or "") for s in all_stmts)
         c.execute("INSERT OR REPLACE INTO sources VALUES(?,?)", (h, generated))
@@ -341,11 +375,12 @@ def import_xml(path):
                             None if cost in (None, "") else str(dec(cost)),
                             str(rate),
                             n.get("multiplier") or None,
+                            json.dumps(option) if (option := greeks.terms(n)) else None,
                         )
                     )
                 c.execute("DELETE FROM positions WHERE account=? AND date=?", (a, d))
                 c.executemany(
-                    "INSERT INTO positions(account,date,conid,symbol,asset,currency,quantity,value_base,underlying_conid,cost_basis,fx_rate,multiplier) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO positions(account,date,conid,symbol,asset,currency,quantity,value_base,underlying_conid,cost_basis,fx_rate,multiplier,contract) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     pos,
                 )
                 c.execute("INSERT OR REPLACE INTO snapshots VALUES(?,?,?,1)", (a, d, h))
@@ -404,7 +439,10 @@ def import_xml(path):
             )
         if not imported_any:
             return {"status": "kept_newer_snapshot", "source": h}
-        c.execute("INSERT INTO imports VALUES(?,?)", (h, now()))
+        c.execute(
+            "INSERT OR REPLACE INTO imports(hash,imported_at,reader) VALUES(?,?,?)",
+            (h, now(), READER_VERSION),
+        )
     return {"status": "imported", "source": h, "accounts": summary}
 
 
@@ -499,6 +537,7 @@ def load_full_portfolio_snapshot():
                 )
             )
         pos_recs = []
+        contracts = {}
         if complete:
             for a in sorted(aliases):
                 for r in c.execute(
@@ -515,6 +554,8 @@ def load_full_portfolio_snapshot():
                         else (Decimal(1) if cur == base_cur else None)
                     )
                     cb_v = dec(p["cost_basis"]) if p.get("cost_basis") not in (None, "") else None
+                    if p.get("contract"):
+                        contracts[(a, str(p["conid"]))] = json.loads(p["contract"])
                     pos_recs.append(
                         PositionRecord(
                             account=a,
@@ -534,6 +575,8 @@ def load_full_portfolio_snapshot():
                             source=str(latest[a]["source"] or ""),
                         )
                     )
+    if contracts:
+        pos_recs = greeks.fill(pos_recs, contracts, d, day)
     sid = compute_snapshot_id(d, base_cur, accts, pos_recs)
     is_future = date.fromisoformat(d) > date.today()
     missing_cash = any(a.cash is None for a in accts)

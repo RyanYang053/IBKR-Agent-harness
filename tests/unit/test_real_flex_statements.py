@@ -290,3 +290,40 @@ def test_page_text_survives_a_missing_head_close_tag():
     parser = market._TextExtractor()
     parser.feed("<html><head><title>t</title><body><p>one<br>two</p></body></html>")
     assert "".join(parser.parts).split() == ["one", "two"]
+
+
+def test_rebuild_picks_up_what_an_older_version_ignored(tmp_path):
+    from personal_agent import core, doctor
+
+    body = (
+        '<Transfers><Transfer transactionID="t1" type="ACATS" direction="IN" symbol="MSFT" currency="USD" '
+        'fxRateToBase="1" reportDate="20260106" positionAmountInBase="1000"/></Transfers>'
+    )
+    load(tmp_path, statement(NAV_DOUBLES, body))
+    with core.db("finance") as c:  # what a ledger written by the previous release looks like
+        c.execute("DELETE FROM records WHERE category='transfer'")
+        c.execute("UPDATE imports SET reader=1")
+    assert Decimal(finance.performance()["twr"]) == 1
+    assert "ibkr-agent rebuild" in doctor.run()["next_steps"]
+    assert finance.rebuild() == {"status": "ok", "statements_read": 1, "failed": []}
+    assert Decimal(finance.performance()["twr"]) == 0
+    assert finance.outdated_imports() == 0
+
+
+def test_a_ledger_from_the_previous_release_opens(tmp_path):
+    """The old tables had no multiplier, contract or reader column."""
+    import sqlite3
+
+    from personal_agent import core
+
+    core.private_dir(core.home())
+    with sqlite3.connect(core.home() / "finance.sqlite3") as c:
+        c.executescript("""
+        CREATE TABLE imports(hash TEXT PRIMARY KEY, imported_at TEXT);
+        CREATE TABLE positions(account TEXT, date TEXT, conid TEXT, symbol TEXT, asset TEXT, currency TEXT,
+            quantity TEXT, value_base TEXT, PRIMARY KEY(account,date,conid));
+        INSERT INTO imports VALUES('old', '2026-01-01');
+        """)
+    load(tmp_path, statement(NAV_DOUBLES))
+    assert finance.outdated_imports() == 1
+    assert finance.load_full_portfolio_snapshot().nav == 2000

@@ -1,6 +1,6 @@
 [project]
 name = "ibkr-agent-harness"
-version = "1.0.0b2"
+version = "1.0.0"
 description = "Give your AI agent financial tools, not your brokerage login: a local-first, read-only Interactive Brokers research harness with deterministic finance, scoped MCP tools and human approval."
 readme = "README.md"
 license = "MIT"
@@ -20,22 +20,22 @@ classifiers = [
   "Topic :: Office/Business :: Financial :: Investment",
 ]
 dependencies = [
-  "mcp>=1.12,<2",
-  "streamlit>=1.40,<2",
+  "mcp>=1.22,<3",
+  "streamlit>=1.52,<2",
   "defusedxml>=0.7,<1",
-  "pypdf>=5,<7",
-  "openpyxl>=3.1,<4",
+  "pypdf>=5,<8",
   "websockets>=13",
   "rich>=13",
-  "yfinance>=0.2.50,<1",
-  "numpy>=1.26",
-  "pandas>=2.1",
+  "yfinance>=0.2.50,<2",
+  "numpy>=2.0",
+  "pandas>=2.2",
   "tzdata; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
 dev = [
-  "pytest>=8,<9",
+  "pytest>=8",
+  "pytest-xdist>=3",
   "ruff>=0.6",
   "build>=1.2",
 ]

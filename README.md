@@ -1,184 +1,148 @@
-<p align="center">
-  <img src="docs/assets/banner.svg" alt="IBKR Agent Harness: deterministic finance, scoped MCP tools, human approval" width="100%">
-</p>
-
 <h1 align="center">IBKR Agent Harness</h1>
 
 <p align="center">
   <b>Give your AI agent financial tools, not your brokerage login.</b><br>
-  A local-first, read-only research harness for Interactive Brokers portfolios:<br>
-  exact ledger math, valuation and risk tools, 60+ MCP tools for Claude and local LLMs, and a human approval step for anything that matters.
+  Returns, risk, tax and trade checks for your Interactive Brokers portfolio, computed on your own computer.
 </p>
 
 <p align="center">
   <a href="https://github.com/RyanYang053/IBKR-Agent-harness/actions/workflows/ci.yml"><img src="https://github.com/RyanYang053/IBKR-Agent-harness/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776ab" alt="Python 3.11 | 3.12 | 3.13">
+  <img src="https://img.shields.io/badge/python-3.11%2B-3776ab" alt="Python 3.11 or newer">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/orders%20placed-never-27845d" alt="Read-only: never places orders">
-  <img src="https://img.shields.io/badge/MCP-ready-6f42c1" alt="MCP ready">
-  <a href="https://github.com/RyanYang053/IBKR-Agent-harness/stargazers"><img src="https://img.shields.io/github/stars/RyanYang053/IBKR-Agent-harness?style=flat" alt="GitHub stars"></a>
+  <img src="https://img.shields.io/badge/places%20orders-never-27845d" alt="Never places orders">
 </p>
 
 <p align="center">
-  <a href="#try-it-in-60-seconds">Try it</a> ·
-  <a href="#what-you-get">Features</a> ·
-  <a href="#connect-claude-or-any-mcp-client">MCP setup</a> ·
-  <a href="#use-your-own-ibkr-data">Your own data</a> ·
-  <a href="docs/CLI.md">CLI reference</a> ·
-  <a href="docs/MCP_TOOLS.md">MCP tools</a> ·
-  <a href="FAQ.md">FAQ</a> ·
+  <a href="#try-it">Try it</a> ·
+  <a href="#connect-claude-or-another-ai-client">Connect Claude</a> ·
+  <a href="#use-your-own-portfolio">Your portfolio</a> ·
+  <a href="docs/METHODS.md">How it computes</a> ·
+  <a href="docs/FAQ.md">FAQ</a> ·
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
----
+<img src="docs/assets/dashboard.webp" alt="Dashboard on the synthetic demo portfolio: value, return against QQQ, broken limits and holdings">
 
-LLMs are great at reading filings and talking through a thesis. They are bad at adding up deposits, matching transfers, pricing an option or remembering the limits you set for yourself, and you should not hand them your brokerage password. This harness splits the job:
+Ask a chatbot how your portfolio did and it may count your deposits as profit, forget your TFSA, and still sound sure of itself. This project splits the job. Tested Python does the math from your IBKR statement. Your AI client gets narrow, read-only tools to look at the results. Decisions wait for you.
 
-- **Deterministic code does the math.** Positions, NAV, time-weighted and money-weighted returns, Canadian adjusted cost base, VaR, factor risk, DCF and Black-Scholes all run in plain Python with `Decimal` where money is involved, and they are covered by tests against textbook reference values.
-- **Your agent gets narrow tools.** Each domain runs as its own MCP server. A `--public-only` mode hides every private ledger tool, so a cloud model only sees public research.
-- **You stay in charge.** There is no order code anywhere. Proposals go through checkpointed workflows that stop and wait for your `approve`.
+## Try it
 
-## Try it in 60 seconds
-
-No IBKR account, API key or network connection needed. The demo builds a synthetic two-account portfolio (taxable + TFSA, CAD base, five US tickers) and opens the dashboard.
+A made-up portfolio with two accounts and a year of history. No IBKR account, no keys. With [uv](https://docs.astral.sh/uv/):
 
 ```bash
-git clone https://github.com/RyanYang053/IBKR-Agent-harness.git
-cd IBKR-Agent-harness
-python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\Activate.ps1
-pip install -e .
+uvx --from git+https://github.com/RyanYang053/IBKR-Agent-harness ibkr-agent demo --dashboard
+```
+
+Or with pip:
+
+```bash
+pip install git+https://github.com/RyanYang053/IBKR-Agent-harness
 ibkr-agent demo --dashboard
 ```
 
-Prefer the terminal? Run `ibkr-agent demo`, then try the commands it prints:
+Prefer the terminal? Every command takes `--demo`:
 
-```console
-$ ibkr-agent demo
-{ "status": "ok", "nav": "160918.47", "currency": "CAD", "positions": 8, "try_next": [...] }
+<img src="docs/assets/terminal.webp" width="760" alt="Terminal output of ibkr-agent policy and ibkr-agent acb on the demo portfolio">
 
-$ ibkr-agent options covered_call 100 105 30 --vol 0.30
-{ "strategy": "covered_call", "option_premium_per_share": 1.662, "greeks": { "delta": 0.3135, ... }, ... }
+## What it answers
 
-$ ibkr-agent eval
-{ "passed": 10, "total": 10, ... }
-```
+| Your question | Command |
+| --- | --- |
+| How did I really do, without counting deposits? | `ibkr-agent performance` |
+| Which holding is carrying the risk? | `ibkr-agent factor-risk` |
+| Am I inside the limits I set for myself? | `ibkr-agent policy` |
+| What do I owe tax on, and which losses don't count? 🇨🇦 | `ibkr-agent acb` |
+| Did my trading help, or should I have done nothing? | `ibkr-agent attribution` |
+| What growth does this price already assume? | dashboard, or ask your agent |
+| Is this covered call worth it? | `ibkr-agent options covered_call 100 105 30` |
+| What changed in the risk factors of the new 10-K? | `ibkr-agent filing-delta MSFT --sync` |
 
-Every number in the demo comes from a fixed random seed. It is not real market data or a real account.
+All [commands](docs/CLI.md). Piped output is JSON, so it works in scripts too.
 
-## What you get
-
-| Area | What it does | Command / MCP tool |
-| --- | --- | --- |
-| **Ledger** | Imports IBKR Flex XML (or syncs it with your Flex token), reconciles NAV, positions, trades, cash and corporate actions into a local SQLite ledger | `import-flex`, `sync-flex`, `get_portfolio` |
-| **Performance** | Daily time-weighted return with transfer matching, money-weighted XIRR, NAV history | `performance`, `get_performance` |
-| **Risk** | Drawdown, historical VaR, covariance risk, marginal contribution (MCTR), beta, effective bets, correlated clusters, factor and FX stress | `factor-risk`, `get_risk`, `get_factor_stress` |
-| **Policy** | Your investment policy (IPS) as code: concentration, leverage, cash reserve, drawdown budget; a pre-trade gate with superficial-loss checks | `policy`, `evaluate_pre_trade_gate` |
-| **Valuation** | Gordon, multi-stage and reverse DCF; point-in-time SEC facts; 10-K/10-Q section diffs | `value_dcf`, `solve_reverse_dcf`, `pit-facts`, `filing-delta` |
-| **Options** | Black-Scholes price, Greeks, implied volatility and payoff for covered calls, long calls, LEAPS calls and long puts | `options` |
-| **Tax (Canada)** | Pooled adjusted cost base and realized gains per account, TFSA vs taxable location | `acb`, `get_tax_positions` |
-| **Behaviour** | Trading-habit audit, mistake and lesson log, living investment theses, decision journal | `habits`, `review`, `journal` |
-| **Workflows** | Checkpointed multi-step runs that pause for human approval and resume after a crash | `run-workflow`, `approve`, `reject` |
-| **Dashboard** | Streamlit UI over the same data: portfolio, risk, policy, tax, research | `dashboard` |
-| **Broker (read-only)** | Optional read-only snapshot from TWS / IB Gateway, reconciled against Flex | `broker-live-sync`, `broker-reconcile` |
-
-See the full [CLI reference](docs/CLI.md) (45+ commands) and the [MCP tool catalog](docs/MCP_TOOLS.md).
-
-## How it fits together
-
-```mermaid
-flowchart LR
-    F[IBKR Flex statements] --> L[(Private local ledger<br/>SQLite)]
-    T[TWS / IB Gateway<br/>read-only] -.optional.-> L
-    L --> Q[Deterministic finance<br/>returns · risk · tax · DCF · options]
-    Q --> P[Private MCP servers<br/>investment · cfo · knowledge]
-    R[Public research<br/>SEC · market data · web] --> U[Public-only MCP server]
-    P --> A[Local LLM / Claude Desktop]
-    U --> C[Cloud model]
-    Q --> W[Workflow checkpoint] --> H{You approve}
-```
-
-## Connect Claude or any MCP client
-
-There are three servers: `investment`, `cfo` and `knowledge`. Point your client at the Python in your virtual environment.
-
-```json
-{
-  "mcpServers": {
-    "ibkr-investment": {
-      "command": "/absolute/path/to/.venv/bin/python",
-      "args": ["-m", "personal_agent.server", "investment"]
-    },
-    "ibkr-public-research": {
-      "command": "/absolute/path/to/.venv/bin/python",
-      "args": ["-m", "personal_agent.server", "investment", "--public-only"]
-    }
-  }
-}
-```
-
-On Windows the interpreter is `.venv\Scripts\python.exe`. To use the demo data, add `"env": {"PERSONAL_AGENT_HOME": "...", "PERSONAL_AGENT_CONFIG": "..."}` with the paths that `ibkr-agent demo` prints.
-
-| Server | Tools | Sees your ledger? |
-| --- | --- | --- |
-| `investment` / `cfo` | 55 | Yes, read-only |
-| `investment --public-only` | 21 | No. The process refuses to open private databases |
-| `knowledge` | 7 | Your indexed notes and approved memory (private only) |
-
-Use `--public-only` for any cloud-hosted model. It narrows the tool surface; it cannot protect data you paste into the chat yourself.
-
-## Use your own IBKR data
+## Connect Claude or another AI client
 
 ```bash
-ibkr-agent init                       # writes a starter config and tells you where
-ibkr-agent paths                      # shows which config and data folder are in use
+ibkr-agent mcp install claude-desktop     # or claude-code, cursor, windsurf
 ```
 
-1. In the config, map each IBKR account ID to an alias under `finance.accounts` and set `finance.base_currency`.
-2. In IBKR Client Portal, create an **Activity Flex Query** in XML (positions, trades, cash transactions, NAV, change in NAV, corporate actions).
-3. Import it: `ibkr-agent import-flex statement.xml`, or put `IBKR_FLEX_TOKEN` and `IBKR_FLEX_QUERY_ID` in your environment (see [.env.example](.env.example)) and run `ibkr-agent sync-flex`.
-4. Look around: `ibkr-agent portfolio`, `performance`, `policy`, `factor-risk`, `acb`, or `ibkr-agent dashboard`.
+This adds the server to the client's settings and keeps everything else in them. Add `--demo` to try it on the made-up portfolio. Then ask things like:
 
-Your statements, databases and config stay on your machine, in `~/.ibkr-agent` for a pip install or `./local` in a source checkout. Optional data providers (Alpaca, Finnhub, FRED, SEC EDGAR) are only called when you configure them. More detail: [engineering reference](ENGINEERING.md) and [implementation notes](IMPLEMENTATION.md).
+- *Give me my daily brief.*
+- *I want to put 5,000 into MSFT. Argue against it first.*
+- *Which of my losses this year are superficial, and why?*
+- *What did my last ten trades cost me compared with doing nothing?*
 
-## Safety model
+In Claude Code you can also install it as a plugin:
 
-- **No trading code.** The broker adapter only reads. A test fails the build if any order method (`placeOrder`, `cancelOrder`, and others) appears in it.
-- **Separate processes per domain**, no general shell or SQL tool, and file-size and row limits on tool output.
-- **Public-only mode** blocks the private finance, knowledge and ops databases at the process level.
-- **Untrusted data stays data.** Web pages, filings and search results are labelled as untrusted and never treated as instructions.
-- **Approval is a human step.** Workflows stop at `awaiting_approval` until you run `ibkr-agent approve`.
-- **Secrets come from the environment** and are never written to the ledger or shown by `health`.
+```text
+/plugin install ibkr-agent-harness --marketplace RyanYang053/IBKR-Agent-harness
+```
 
-## How we check the numbers
+By default the client sees [20 tools](docs/MCP_TOOLS.md), about 2,800 tokens. `--toolset full` adds 35 more. `--public-only` leaves only market research tools, for a cloud model that should not see your accounts.
+
+When an agent wants to propose a trade, it can only file it. You get the reasons against it, and you decide:
+
+<img src="docs/assets/approval.webp" width="760" alt="A proposed trade waiting for approval, with the limits it would break">
+
+## Use your own portfolio
+
+1. In IBKR Client Portal, create an Activity Flex Query and download the XML. [Which boxes to tick](docs/FLEX_SETUP.md), about five minutes.
+2. Import it. Accounts, currency and tax types are filled in for you:
 
 ```bash
-pip install -e '.[dev]'
-pytest                                    # 130+ tests: unit, acceptance, independent scenarios
-ruff check .
-python validation/release_gate.py --root .  # offline release gate with recorded evidence
+ibkr-agent init --statement flex.xml
+ibkr-agent market-sync       # price history, for the risk tools
+ibkr-agent dashboard
 ```
 
-The unit tests pin the finance code to published reference values: Hull's Black-Scholes example (call 4.7594), put-call parity, implied-volatility round trips, Microsoft's Excel `XIRR` example, hand-built multi-stage DCF schedules and a hand-computed ACB. CI runs lint and the full suite on Python 3.11 to 3.13, the release gate on Linux and Windows, and installs the built wheel into a clean environment before every merge.
+3. Your limits live in `investment_policy.json` next to the config. Change them to your own.
+4. If something looks off, `ibkr-agent doctor` says what is missing and how to fix it.
 
-What is **not** covered by automated tests: a live TWS / IB Gateway session, the Flex web service, and the external data providers. Those need your own credentials; try them on a paper account first.
+## Share it without the money
 
-## Project status
+`ibkr-agent tearsheet --hide-amounts` writes one HTML file with percentages only. It has no trackers and loads nothing from the internet.
 
-Beta (`1.0.0b2`). The offline workflow is tested end to end; live integrations are best-effort. See the [roadmap](ROADMAP.md), [changelog](CHANGELOG.md) and [FAQ](FAQ.md). Questions and ideas are welcome in [issues](https://github.com/RyanYang053/IBKR-Agent-harness/issues).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/tearsheet-dark.webp">
+  <img src="docs/assets/tearsheet-light.webp" width="640" alt="Tearsheet: growth against QQQ, drawdown and monthly returns">
+</picture>
 
-## Related projects
+## How it compares
 
-- [IBKR Portfolio Analyzer](https://github.com/RyanYang053/ibkr-portfolio-analyzer): local-first desktop analytics for holdings, performance, risk and research.
-- [Atlas Investment OS](https://github.com/RyanYang053/50agent-invest-system): multi-agent research, valuation, risk and governance.
+| | This project | [IBKR's Claude connector](https://claude.com/connectors/interactive-brokers) |
+| --- | --- | --- |
+| Data | Your statements, over years | Live account and quotes |
+| Return without deposits, risk by holding | ✓ | not listed |
+| Canadian ACB with superficial losses | ✓ | not listed |
+| Checks an idea against your own limits | ✓ | not listed |
+| Can send something to your broker | never | drafts you approve at IBKR |
+| Works offline and without any AI | ✓ | no |
 
-These are separate projects, not one integrated deployment.
+IBKR's connector is the better choice for live prices and order tickets. The two work well side by side.
 
-## Contributing
+## Privacy and safety
 
-Bug reports with a synthetic reproduction, new reference-value tests and clearer docs are especially welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); report security issues privately as described in [SECURITY.md](SECURITY.md). If the harness saves you time, a star helps other IBKR users find it.
+- **No order code.** A test fails the build if an order method appears.
+- **Your data stays in SQLite files on your machine.** The network is used only by commands you run and data providers you set up.
+- **You choose what a model sees.** A cloud model reads the results of the tools you connect, amounts included. Use `--public-only` or a local model if you don't want that.
+- **A model cannot approve anything.** There is no tool for it.
+- **Text from filings and web pages is marked as untrusted** and can't trigger a write.
+- **Missing data stops a calculation.** You get "no USD/CAD rate for this trade", not a guess.
 
-## Disclaimer
+## Can you trust the numbers?
 
-For research and education only. This is not investment, tax or legal advice, and it is not affiliated with or endorsed by Interactive Brokers. Tax figures are estimates (for example, ACB does not apply superficial-loss adjustments automatically). Check every number before you act on it.
+Check them. [METHODS.md](docs/METHODS.md) explains every figure and what it leaves out. More than 240 tests compare the code with textbook values, Excel's XIRR, published NYSE calendars, recorded SEC filings and hand calculations written out in the tests. They run on Linux, macOS and Windows, with the oldest and newest supported dependencies.
 
-Released under the [MIT license](LICENSE).
+Not tested automatically: a live TWS session, IBKR's Flex download service and the market data providers, since those need real credentials. Tax figures are a draft to check, not a return to file.
+
+## Where it's going
+
+- PyPI package
+- Tax modules for more countries ([the Canadian one](personal_agent/tax.py) is small and a good template)
+- More real statement shapes: bonds, futures, multi-currency cash
+
+A made-up snippet of a statement that breaks the import is the most helpful thing you can send. See [CONTRIBUTING.md](CONTRIBUTING.md). If this saved you an evening with a spreadsheet, a star helps other IBKR users find it.
+
+---
+
+For information and education only. Not investment, tax or legal advice. Not affiliated with or endorsed by Interactive Brokers. [MIT license](LICENSE).

@@ -431,7 +431,7 @@ def tax_positions(account=None, symbol=None, limit=None):
         reasons = []
         if cross_shelter:
             reasons.append(
-                "Held in both taxable and registered accounts; selling a taxable loss risks the 30-day Canadian superficial-loss rule if registered shares are retained or added."
+                "Held in a taxable and a registered account. A loss on the taxable shares may be denied under the 30-day rule (superficial loss in Canada, wash sale in the US)."
             )
         if cid in recent_buys and "taxable" in buckets:
             reasons.append("BUY execution recorded within 30 days of statement date.")
@@ -1482,7 +1482,7 @@ def evaluate_trade_gate(symbol, action, amount_base, account="taxable", falsifie
                 {
                     "gate": "canadian_tax_superficial_loss",
                     "severity": "high",
-                    "detail": "The loss may be denied (superficial loss, ITA s. 54): you bought it in the last 30 days or a registered account holds it too.",
+                    "detail": "The loss may be denied (superficial loss in Canada, wash sale in the US): you bought it in the last 30 days or a registered account holds it too.",
                 }
             )
         elif pl is not None and pl > 0:

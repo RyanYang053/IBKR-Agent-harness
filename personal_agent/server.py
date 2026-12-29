@@ -9,10 +9,14 @@ import argparse
 import os
 from dataclasses import dataclass
 
-from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from . import broker, decision, finance, knowledge, market, ops, quant, report
+
+try:
+    from mcp.server.mcpserver import MCPServer  # SDK 2.x
+except ImportError:
+    from mcp.server.fastmcp import FastMCP as MCPServer  # SDK 1.x
 
 INSTRUCTIONS = """Read-only tools over the user's Interactive Brokers statements. No tool can place an order.
 
@@ -545,7 +549,9 @@ def make_server(domain, public_only=False, toolset="full"):
     if public_only:
         os.environ["INVESTMENT_OS_PUBLIC_ONLY"] = "1"
     surface = domain + ("-public" if public_only else "")
-    server = FastMCP("personal-" + surface, instructions=PUBLIC_INSTRUCTIONS if public_only else INSTRUCTIONS)
+    server = MCPServer(
+        "personal-" + surface, instructions=PUBLIC_INSTRUCTIONS if public_only else INSTRUCTIONS
+    )
 
     def ping() -> dict:
         """Check that the server is connected."""
