@@ -1421,8 +1421,12 @@ class _TextExtractor(HTMLParser):
         self.parts = []
 
     def handle_starttag(self, tag, attrs):
-        if tag in {"script", "style", "noscript", "svg", "head"}:
+        if tag == "body":
+            self.skip = 0  # HTML allows leaving out </head>
+        elif tag in {"script", "style", "noscript", "svg", "head"}:
             self.skip += 1
+        elif tag == "br":
+            self.parts.append("\n")
 
     def handle_endtag(self, tag):
         if tag in {"script", "style", "noscript", "svg", "head"} and self.skip > 0:

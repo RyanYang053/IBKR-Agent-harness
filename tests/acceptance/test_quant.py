@@ -59,7 +59,7 @@ def test_Q03_covariance_psd_and_stress_fx_consistency(isolated_env):
         c.execute("INSERT INTO snapshots VALUES(?,?,?,1)", ("margin", d, "s"))
         c.execute("INSERT INTO snapshots VALUES(?,?,?,1)", ("tfsa", d, "s"))
         c.execute(
-            "INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO positions(account,date,conid,symbol,asset,currency,quantity,value_base,underlying_conid,cost_basis,fx_rate) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             ("margin", d, "C1", "QQQ", "STK", "USD", "10", "5000", "C1", "4500", "1.4"),
         )
     st = decision.factor_stress_test("-0.20", "-0.10", "QQQ")

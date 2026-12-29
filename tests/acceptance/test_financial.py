@@ -21,7 +21,7 @@ def _seed_two_accounts(today_s=None, cash_m="1000", cash_t="1000", n_positions=2
         for i in range(n_positions):
             acct = "margin" if i % 2 == 0 else "tfsa"
             c.execute(
-                "INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO positions(account,date,conid,symbol,asset,currency,quantity,value_base,underlying_conid,cost_basis,fx_rate) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (acct, d, f"C{i:03d}", f"SYM{i}", "STK", "CAD", "10", "100", f"C{i:03d}", "90", "1"),
             )
 

@@ -567,7 +567,10 @@ class IBKRTWSAdapter(BrokerReadOnlyAdapter):
                 if ev:
                     ev.set()
 
-            def error(self, reqId, errorCode, errorString, advancedOrderRejectJson=""):
+            def error(self, reqId, *args):
+                # ibapi 10.33 inserted errorTime before errorCode; the code always precedes the text.
+                text_at = next((i for i, a in enumerate(args) if isinstance(a, str)), len(args))
+                errorCode = int(args[text_at - 1]) if text_at else 0
                 if errorCode in {502, 504}:
                     done_evt.set()
                 if errorCode in {354, 10167, 10168}:
@@ -761,7 +764,12 @@ class IBKRTWSAdapter(BrokerReadOnlyAdapter):
 def sync_broker_live(host="127.0.0.1", port=7497, client_id=19):
     """Attempt read-only live TWS/IB Gateway sync; fails closed and never sets live_verified=True on partial/unreachable state."""
     bcfg = (config().get("finance") or {}).get("broker") or {}
-    adapter = IBKRTWSAdapter(bcfg.get("host", host), bcfg.get("port", port), bcfg.get("client_id", client_id))
+    adapter = IBKRTWSAdapter(
+        bcfg.get("host", host),
+        bcfg.get("port", port),
+        bcfg.get("client_id", client_id),
+        **({"timeout_sec": bcfg["timeout_sec"]} if "timeout_sec" in bcfg else {}),
+    )
     conn = adapter.connect()
     if conn.get("status") != "connected":
         return conn

@@ -17,7 +17,7 @@ def test_S01_public_mcp_process_db_isolation_and_canary(isolated_env):
             ("margin", "2026-11-18", "CAD", "1000", "1000", "CANARY_SRC"),
         )
         c.execute(
-            "INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO positions(account,date,conid,symbol,asset,currency,quantity,value_base,underlying_conid,cost_basis,fx_rate) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (
                 "margin",
                 "2026-11-18",

@@ -188,7 +188,7 @@ def test_B05_broker_enrichment_preserves_flex_and_updates_hash(isolated_env, mon
         c.execute("INSERT INTO snapshots VALUES(?,?,?,1)", ("margin", d, "s"))
         c.execute("INSERT INTO snapshots VALUES(?,?,?,1)", ("tfsa", d, "s"))
         c.execute(
-            "INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO positions(account,date,conid,symbol,asset,currency,quantity,value_base,underlying_conid,cost_basis,fx_rate) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             ("margin", d, "9001", "OPT_A", "OPT", "CAD", "1", "500", "1000", "500", "1"),
         )
     base_snap = finance.load_full_portfolio_snapshot()

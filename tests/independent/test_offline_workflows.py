@@ -81,6 +81,7 @@ def _write_config(path: Path, accounts):
                         "rrsp": {"allow_margin": False},
                     },
                     "base_currency": "CAD",
+                    "broker": {"timeout_sec": 0.4},
                     "flex_queries": [],
                     "max_snapshot_age_days": 10,
                 },

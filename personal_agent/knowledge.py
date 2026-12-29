@@ -226,11 +226,22 @@ def resolve_memory(memory_id, note="", source="operator"):
 
 
 def forget_source(source):
+    """Permanently delete everything that came from one source: memory records and indexed documents."""
     with db("knowledge") as c:
-        schema(c)
+        _memory(c)
+        c.execute(
+            "DELETE FROM memory_fts WHERE CAST(memory_id AS INTEGER) IN (SELECT id FROM memory WHERE source=?)",
+            (source,),
+        )
+        memories = c.execute("DELETE FROM memory WHERE source=?", (source,)).rowcount
         c.execute("DELETE FROM chunks WHERE source=?", (source,))
-        removed = c.execute("DELETE FROM documents WHERE source=?", (source,)).rowcount
-    return {"removed": removed, "source": source}
+        documents = c.execute("DELETE FROM documents WHERE source=?", (source,)).rowcount
+    return {
+        "source": source,
+        "removed": memories + documents,
+        "memories_removed": memories,
+        "documents_removed": documents,
+    }
 
 
 def recall(query, limit=10, kind=None, symbol=None):

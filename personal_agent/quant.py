@@ -22,6 +22,7 @@ from .finance import (
     performance,
     portfolio,
 )
+from .tax import SHELTERED
 
 
 def _quant_schema(c):
@@ -519,7 +520,7 @@ def advanced_tail_and_regime_risk(benchmark="QQQ", account=None):
             max_underwater_days = max(max_underwater_days, streak)
     cur_underwater_days = streak
     bench_sym = str(benchmark or "QQQ").upper()
-    b_bars = market.bars(bench_sym, 260)
+    b_bars = market.bars(bench_sym, 10000)
     beta_attrib = None
     if intervals and len(b_bars) >= 2:
         start_d = intervals[0]["from"]
@@ -527,7 +528,9 @@ def advanced_tail_and_regime_risk(benchmark="QQQ", account=None):
         in_win = [b for b in b_bars if start_d <= b["date"] <= end_d]
         if len(in_win) >= 2 and perf.get("twr") is not None:
             b_ret = (float(in_win[-1]["close"]) / float(in_win[0]["close"])) - 1.0
-            p_ret = float(perf["twr"])
+            # Compare like with like: cached bars may start after the ledger does.
+            covered = [r for r in intervals if r["from"] >= in_win[0]["date"]]
+            p_ret = math.prod(1.0 + float(r["interval_return"]) for r in covered) - 1.0
             p_beta = (factor.get("portfolio_metrics") or {}).get("portfolio_empirical_beta_nav_scaled")
             beta_used = float(p_beta) if p_beta is not None else 1.0
             market_contrib = beta_used * b_ret
@@ -1208,7 +1211,7 @@ def simulate_allocation(
         a0 = accts[idx]
         if (
             contrib < 0
-            and a0.tax_bucket in {"tfsa", "rrsp", "fhsa"}
+            and a0.tax_bucket in SHELTERED
             and ((a0.cash if a0.cash is not None else Decimal(0)) + contrib) < Decimal("-0.000001")
         ):
             raise ValueError(
@@ -1788,6 +1791,7 @@ def _bsm(spot, strike, days_to_expiry, rate, vol, kind="call"):
     gamma = _norm_pdf(d1) / (s * v * math.sqrt(t))
     vega = s * _norm_pdf(d1) * math.sqrt(t) / 100.0
     return {
+        "raw_price": price,
         "theoretical_price": round(price, 4),
         "delta": round(delta, 4),
         "nd2_itm_prob": round(nd2_itm, 4),
@@ -1831,18 +1835,14 @@ def analyze_option_strategy(
             iv_status = "outside_no_arbitrage_bounds"
         else:
             lo, hi = 0.005, 5.00
-            p_lo = _bsm(s, k, dte, r, lo, kind)["theoretical_price"]
-            p_hi = _bsm(s, k, dte, r, hi, kind)["theoretical_price"]
+            p_lo = _bsm(s, k, dte, r, lo, kind)["raw_price"]
+            p_hi = _bsm(s, k, dte, r, hi, kind)["raw_price"]
             if mkt_px < p_lo - 1e-4 or mkt_px > p_hi + 1e-4:
                 iv_status = "out_of_solver_bracket"
             else:
-                for _ in range(64):
+                for _ in range(60):  # the unrounded price: rounding to cents hides vol on cheap options
                     mid = 0.5 * (lo + hi)
-                    val = _bsm(s, k, dte, r, mid, kind)["theoretical_price"]
-                    if abs(val - mkt_px) < 1e-5:
-                        lo = hi = mid
-                        break
-                    if val < mkt_px:
+                    if _bsm(s, k, dte, r, mid, kind)["raw_price"] < mkt_px:
                         lo = mid
                     else:
                         hi = mid
@@ -1866,6 +1866,7 @@ def analyze_option_strategy(
             ],
         }
     greeks = _bsm(s, k, dte, r, iv, kind)
+    greeks.pop("raw_price")
     prem = float(premium) if str(premium or "").strip() != "" else greeks["theoretical_price"]
     basis = float(cost_basis) if str(cost_basis or "").strip() != "" else s
     summary = {

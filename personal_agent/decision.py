@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from . import knowledge, market
+from . import tax as tax_rules
 from .core import config, db
 from .finance import day, dec, load_full_portfolio_snapshot, performance, portfolio
 from .finance import schema as finance_schema
@@ -47,6 +48,7 @@ def _ready_full(require_fresh=False):
             "asset": p.asset,
             "currency": p.currency,
             "quantity": str(p.quantity),
+            "multiplier": str(p.multiplier),
             "value_base": str(p.market_value_base),
             "underlying_conid": p.underlying_conid or p.conid,
             "cost_basis": str(p.cost_basis) if p.cost_basis is not None else None,
@@ -157,15 +159,15 @@ def price_shock(shock, account=None):
 
 def hypothetical_trade(conid, quantity, price, currency, fx_rate="1"):
     """Compare the current snapshot with one proposed trade. Nothing is submitted."""
-    snap, blocked = _ready(require_fresh=True)
+    snap, blocked = _ready_full(require_fresh=True)
     if blocked:
         return blocked
     qty, px, fx = dec(quantity), dec(price), dec(fx_rate)
     if px <= 0 or fx <= 0:
         raise ValueError("price and fx rate must be positive")
-    value = qty * px * fx
-    current = next((p for p in snap["positions"] if p["conid"] == str(conid)), None)
-    current_value = dec(current["value_base"]) if current else Decimal(0)
+    held = [p for p in snap["positions"] if p["conid"] == str(conid)]
+    value = qty * px * fx * dec(held[0]["multiplier"] if held else 1)
+    current_value = sum((dec(p["value_base"]) for p in held), Decimal(0))  # across every account
     nav = dec(snap["nav"])
     return {
         "status": "proposal",
@@ -301,16 +303,7 @@ def attach_market_price(row, symbol, fetch_live=False):
 
 def _tax_bucket(alias):
     explicit = (config().get("finance", {}).get("account_tax_types") or {}).get(alias)
-    label = str(explicit or alias or "").strip().casefold()
-    if "tfsa" in label:
-        return "tfsa"
-    if "rrsp" in label or "rrif" in label:
-        return "rrsp"
-    if "fhsa" in label:
-        return "fhsa"
-    if any(k in label for k in ("taxable", "margin", "individual", "non_registered")):
-        return "taxable"
-    return "unspecified"
+    return tax_rules.tax_bucket(explicit or alias)
 
 
 def _tax_tag(bucket, pl):
@@ -324,12 +317,12 @@ def _tax_tag(bucket, pl):
             if pl < 0
             else "taxable_flat"
         )
-    if bucket in {"tfsa", "rrsp", "fhsa"}:
+    if bucket in tax_rules.SHELTERED:
         return bucket + ("_tax_sheltered_gain" if pl >= 0 else "_non_deductible_loss")
     return "unspecified_account_tax_type"
 
 
-def tax_positions(account=None, symbol=None, limit=50):
+def tax_positions(account=None, symbol=None, limit=None):
     """Per-stock NAV weights, account tax location, statement unrealized P/L, superficial-loss flags, and dividend withholding."""
     snap, blocked = _ready_full()
     if blocked and snap.get("status") not in {"ok", "partial_or_stale", "missing_cash", "future_statement"}:
@@ -382,7 +375,7 @@ def tax_positions(account=None, symbol=None, limit=50):
         if not filtered:
             continue
         buckets = {_tax_bucket(p["account"]) for p in lots}
-        cross_shelter = "taxable" in buckets and bool(buckets & {"tfsa", "rrsp", "fhsa"})
+        cross_shelter = "taxable" in buckets and bool(buckets & tax_rules.SHELTERED)
         lot_rows = []
         total_val = Decimal(0)
         total_qty = Decimal(0)
@@ -399,7 +392,7 @@ def tax_positions(account=None, symbol=None, limit=50):
             total_qty += qty
             if bucket == "taxable":
                 tax_val += val
-            elif bucket in {"tfsa", "rrsp", "fhsa"}:
+            elif bucket in tax_rules.SHELTERED:
                 reg_val += val
             cost_local = dec(p["cost_basis"]) if p.get("cost_basis") not in (None, "") else None
             cost_base = cost_local * fx if cost_local is not None else None
@@ -667,7 +660,7 @@ def trading_habits(account=None):
             sym = str(f.get("symbol") or f.get("conid") or "UNKNOWN").upper()
             by_sym[sym] = by_sym.get(sym, 0) + 1
             if f.get("ibCommission") not in (None, ""):
-                comms += abs(dec(f["ibCommission"]))
+                comms += -dec(f["ibCommission"])
             raw_dt = f.get("tradeDate") or f.get("reportDate") or f.get("dateTime") or ""
             cid = str(f.get("conid") or sym)
             try:
@@ -1710,7 +1703,7 @@ def filing_red_flag_audit(symbol, include_private=True):
 def counterfactual_attribution(days=90, account=None):
     """What-If Static Buy-and-Hold Ledger Replay: compares actual ending wealth against holding the start-of-window portfolio untouched (zero trades)."""
     lookback = max(1, min(int(days), 3650))
-    snap, blocked = _ready()
+    snap, blocked = _ready_full()
     if blocked and snap.get("status") not in {"ok", "partial_or_stale"}:
         return blocked
     as_of_dt = date.fromisoformat(snap["as_of"])
@@ -1720,7 +1713,16 @@ def counterfactual_attribution(days=90, account=None):
     acct_rows = [a for a in snap.get("accounts", []) if not account or a["account"] == account]
     actual_end_nav = sum((dec(a["nav"]) for a in acct_rows), Decimal(0))
     fx_row = market.fx("FXUSDCAD")
-    fallback_fx = dec(fx_row["rate"]) if fx_row.get("rate") else Decimal("1")
+    usd_cad = dec(fx_row["rate"]) if fx_row.get("rate") else None
+
+    def cached_rate(currency):
+        """Base value of one unit of ``currency`` from cached data, or None when it is not known."""
+        if currency == base_cur:
+            return Decimal(1)
+        if usd_cad and {currency, base_cur} == {"USD", "CAD"}:
+            return usd_cad if currency == "USD" else 1 / usd_cad
+        return None
+
     end_mark_by_conid = {}
     end_mark_by_sym = {}
     for p in snap.get("positions") or []:
@@ -1730,11 +1732,17 @@ def counterfactual_attribution(days=90, account=None):
             end_mark_by_conid[str(p["conid"])] = (unit_base, "statement_open_position")
             end_mark_by_sym[str(p["symbol"]).upper()] = (unit_base, "statement_open_position")
     trades = []
+    splits = {}
     with db("finance") as c:
         finance_schema(c)
         q = "SELECT account, record_id, payload FROM records WHERE category='trade'" + (
             " AND account=?" if account else ""
         )
+        for row in c.execute("SELECT payload FROM records WHERE category='corporate_action'"):
+            f = json.loads(row["payload"])
+            ratio, raw_dt = tax_rules.split_ratio(f), f.get("reportDate") or f.get("dateTime")
+            if ratio and raw_dt and f.get("symbol"):
+                splits.setdefault(str(f["symbol"]).upper(), set()).add((day(raw_dt), ratio))
         for row in c.execute(q, (account,) if account else ()):
             f = json.loads(row["payload"])
             raw_dt = f.get("tradeDate") or f.get("reportDate") or f.get("dateTime") or ""
@@ -1770,22 +1778,38 @@ def counterfactual_attribution(days=90, account=None):
         abs_qty = abs(dec(f.get("quantity") or "0"))
         if abs_qty == 0 or f.get("tradePrice") in (None, ""):
             continue
+        t_fx = dec(f["fxRateToBase"]) if f.get("fxRateToBase") not in (None, "") else cached_rate(cur)
+        if cur == base_cur:
+            t_fx = Decimal(1)
+        if not t_fx or t_fx <= 0:
+            unpriced.append(
+                {
+                    "date": t_iso,
+                    "symbol": sym,
+                    "side": side,
+                    "asset": asset,
+                    "record_id": rid,
+                    "reason": f"no {cur}/{base_cur} rate",
+                }
+            )
+            continue
+        # Restate the trade in today's share units so it compares with a post-split closing price.
+        ratio = Decimal(1)
+        for split_day, r in splits.get(sym, ()):
+            if t_iso < split_day <= snap["as_of"]:
+                ratio *= r
+        abs_qty *= ratio
         signed_qty = abs_qty if side == "BUY" else -abs_qty
-        t_fx = Decimal("1") if cur == base_cur else dec(f.get("fxRateToBase") or fallback_fx)
-        exec_unit_base = dec(f["tradePrice"]) * t_fx * mult
+        exec_unit_base = dec(f["tradePrice"]) / ratio * t_fx * mult
         comm_cur = str(f.get("ibCommissionCurrency") or cur).upper()
         comm_fx = Decimal("1") if comm_cur == base_cur else t_fx
-        comm_base = abs(dec(f.get("ibCommission") or "0")) * comm_fx
+        comm_base = -dec(f.get("ibCommission") or "0") * comm_fx  # Flex: paid is negative, rebate positive
         mark_info = end_mark_by_conid.get(cid) or end_mark_by_sym.get(sym)
         if mark_info is None and asset == "STK":
             b_rows = market.bars(sym, 120)
             valid_b = [b for b in b_rows if b["date"] <= snap["as_of"]]
-            if valid_b:
-                b_fx = (
-                    Decimal("1")
-                    if (valid_b[-1].get("currency") or "USD").upper() == base_cur
-                    else fallback_fx
-                )
+            b_fx = cached_rate((valid_b[-1].get("currency") or "USD").upper()) if valid_b else None
+            if b_fx:
                 mark_info = (dec(valid_b[-1]["close"]) * b_fx, "cached_historical_bar_" + valid_b[-1]["date"])
         if mark_info is None:
             unpriced.append({"date": t_iso, "symbol": sym, "side": side, "asset": asset, "record_id": rid})
@@ -1856,158 +1880,55 @@ def counterfactual_attribution(days=90, account=None):
 
 
 def compute_canadian_acb(symbol=None, account=None):
-    """v0.4.1 R04: Chronological pooled Adjusted Cost Base (ACB) with transaction FX fail-closed, split corporate actions, and oversell detection."""
-    sym_filter = str(symbol or "").strip().upper() or None
-    cfg = config().get("finance", {})
-    base_cur = str(cfg.get("base_currency") or "CAD").upper()
+    """Pooled Canadian ACB, realized gains and superficial losses from the recorded trades (see ``tax.py``)."""
+    snap = load_full_portfolio_snapshot()
     with db("finance") as c:
         finance_schema(c)
-        q = (
-            "SELECT account, category, record_id, payload FROM records WHERE category IN ('trade','corporate_action')"
-            + (" AND account=?" if account else "")
-            + " ORDER BY rowid ASC"
-        )
-        raw_rows = c.execute(q, (account,) if account else ()).fetchall()
-    parsed = []
-    for r in raw_rows:
-        f = json.loads(r["payload"])
-        raw_d = f.get("tradeDate") or f.get("reportDate") or f.get("dateTime") or "1900-01-01"
-        try:
-            d_iso = day(raw_d)
-        except Exception:
-            d_iso = "1900-01-01"
-        parsed.append(
-            (
-                d_iso,
-                0 if r["category"] == "corporate_action" else 1,
-                r["account"],
-                r["category"],
-                r["record_id"],
-                f,
+        rows = [
+            {**dict(r), "fields": json.loads(r["payload"])}
+            for r in c.execute(
+                "SELECT account, category, record_id, payload FROM records "
+                "WHERE category IN ('trade','corporate_action') ORDER BY rowid"
             )
-        )
-    parsed.sort(key=lambda x: (x[0], x[1], x[4]))
-    pools = {}
-    realized = []
-    warnings = []
-    seen_splits = set()
-    for d_iso, _, acct, cat, rid, f in parsed:
-        sym = str(f.get("symbol") or "").strip().upper()
-        if not sym or (sym_filter and sym != sym_filter):
-            continue
-        if str(f.get("assetCategory") or "STK").upper() == "CASH":
-            continue
-        bucket = _tax_bucket(acct)
-        if bucket in {"tfsa", "rrsp", "fhsa"}:
-            continue
-        key = (bucket, sym)
-        pool = pools.setdefault(key, {"shares": Decimal(0), "total_acb_base": Decimal(0)})
-        if cat == "corporate_action":
-            ratio_raw = f.get("splitRatio") or f.get("ratio")
-            if ratio_raw not in (None, "") and dec(ratio_raw) > 0 and pool["shares"] > 0:
-                sp_key = (d_iso, bucket, sym, str(dec(ratio_raw)))
-                if sp_key not in seen_splits:
-                    seen_splits.add(sp_key)
-                    pool["shares"] = pool["shares"] * dec(ratio_raw)
-            continue
-        side = str(f.get("buySell") or "").strip().upper()
-        qty = abs(dec(f.get("quantity") or "0"))
-        if qty == 0 or f.get("tradePrice") in (None, ""):
-            continue
-        cur = str(f.get("currency") or base_cur).upper()
-        if cur == base_cur:
-            fx = Decimal("1")
-        elif f.get("fxRateToBase") not in (None, "") and dec(f.get("fxRateToBase")) > 0:
-            fx = dec(f["fxRateToBase"])
-        else:
+        ]
+    if account:
+        if _tax_bucket(account) in tax_rules.SHELTERED:
             return {
-                "status": "missing_fx_rate",
-                "symbol": sym,
-                "currency": cur,
-                "record_id": rid,
-                "limitations": [f"Missing fxRateToBase for {cur} trade {rid}; ACB withheld."],
+                "status": "registered_account",
+                "account": account,
+                "limitations": ["Gains inside a registered account are not taxed yearly, so it has no ACB."],
             }
-        mult = dec(f.get("multiplier") or "1")
-        gross_base = qty * dec(f["tradePrice"]) * mult * fx
-        comm_cur = str(f.get("ibCommissionCurrency") or cur).upper()
-        if comm_cur == base_cur:
-            comm_fx = Decimal("1")
-        elif comm_cur == cur:
-            comm_fx = fx
-        elif f.get("commissionFxRateToBase") not in (None, "") and dec(f.get("commissionFxRateToBase")) > 0:
-            comm_fx = dec(f["commissionFxRateToBase"])
-        else:
-            return {
-                "status": "missing_fx_rate",
-                "symbol": sym,
-                "currency": comm_cur,
-                "record_id": rid,
-                "limitations": [f"Missing FX rate for third-currency commission {comm_cur} on trade {rid}."],
-            }
-        comm_base = abs(dec(f.get("ibCommission") or "0")) * comm_fx
-        if side == "BUY":
-            pool["shares"] += qty
-            pool["total_acb_base"] += gross_base + comm_base
-        elif side == "SELL":
-            if qty > pool["shares"]:
-                warnings.append(
-                    {
-                        "code": "incomplete_cost_basis_oversell",
-                        "symbol": sym,
-                        "tax_bucket": bucket,
-                        "sold_qty": str(qty),
-                        "tracked_shares": str(pool["shares"]),
-                    }
-                )
-                if pool["shares"] <= 0:
-                    continue
-                sell_qty = pool["shares"]
-                proceeds_portion = gross_base * (sell_qty / qty) - comm_base * (sell_qty / qty)
-            else:
-                sell_qty = qty
-                proceeds_portion = gross_base - comm_base
-            acb_per_sh = pool["total_acb_base"] / pool["shares"]
-            acb_relieved = acb_per_sh * sell_qty
-            gain = proceeds_portion - acb_relieved
-            pool["shares"] -= sell_qty
-            pool["total_acb_base"] -= acb_relieved
-            realized.append(
-                {
-                    "date": d_iso,
-                    "tax_bucket": bucket,
-                    "symbol": sym,
-                    "sold_qty": str(sell_qty),
-                    "proceeds_base": str(round(proceeds_portion, 2)),
-                    "acb_relieved_base": str(round(acb_relieved, 2)),
-                    "realized_gain_base": str(round(gain, 2)),
-                }
-            )
-    summary = []
-    for (bucket, sym), pool in sorted(pools.items()):
-        if pool["shares"] == 0 and not any(
-            x["symbol"] == sym and x["tax_bucket"] == bucket for x in realized
-        ):
-            continue
-        acb_unit = (pool["total_acb_base"] / pool["shares"]) if pool["shares"] > 0 else Decimal(0)
-        summary.append(
-            {
-                "tax_bucket": bucket,
-                "symbol": sym,
-                "shares_held": str(pool["shares"]),
-                "pooled_acb_base": str(round(pool["total_acb_base"], 2)),
-                "acb_per_unit_base": str(round(acb_unit, 4)),
-            }
+        # Registered accounts stay in view: a purchase there can make a loss here superficial.
+        rows = [
+            r for r in rows if r["account"] == account or _tax_bucket(r["account"]) in tax_rules.SHELTERED
+        ]
+    holdings = None
+    if snap.positions_complete and snap.positions:
+        holdings = {}
+        for p in snap.positions:
+            sheltered = _tax_bucket(p.account) in tax_rules.SHELTERED
+            if account and p.account != account and not sheltered:
+                continue
+            key = (p.symbol, sheltered)
+            holdings[key] = holdings.get(key, Decimal(0)) + p.quantity
+    try:
+        return tax_rules.compute_acb(
+            rows,
+            base_currency=snap.currency,
+            bucket_of=_tax_bucket,
+            parse_day=day,
+            as_of=date.fromisoformat(snap.as_of) if snap.as_of else date.today(),
+            holdings=holdings,
+            symbol=symbol,
         )
-    return {
-        "status": "partial_missing_cost_basis" if warnings else "ok",
-        "base_currency": base_cur,
-        "acb_pools": summary,
-        "realized_dispositions": realized,
-        "warnings": warnings,
-        "limitations": [
-            "Chronological pooled-ACB estimate from recorded trades/splits; verify superficial-loss adjustments before tax filing."
-        ],
-    }
+    except tax_rules.MissingRate as exc:
+        return {
+            "status": "missing_fx_rate",
+            "symbol": exc.symbol,
+            "currency": exc.currency,
+            "record_id": exc.record_id,
+            "limitations": [str(exc)],
+        }
 
 
 def discover_opportunities(universe_symbols=None, features_by_symbol=None, max_candidates=5):
@@ -2154,7 +2075,7 @@ def daily_pnl_bridge(days=30):
     snap = finance.load_full_portfolio_snapshot()
     if snap.status in {"unavailable", "not_configured", "missing_accounts", "date_mismatch"}:
         return {"status": snap.status}
-    hist = finance.history(limit=max(2, int(days) + 5))
+    hist = finance.history(limit=None)  # the display limit must not shift the starting NAV
     if len(hist) < 2:
         return {"status": "insufficient_nav_history", "as_of": snap.as_of}
     perf = finance.performance()
@@ -2195,9 +2116,16 @@ def daily_pnl_bridge(days=30):
                             "detail": "Dividend/interest missing FX rate",
                         }
             elif r["category"] == "trade":
+                fee = -dec(f.get("ibCommission") or 0)
                 c_cur = str(f.get("ibCommissionCurrency") or f.get("currency") or snap.currency).upper()
-                c_fx = Decimal("1") if c_cur == snap.currency else dec(f.get("fxRateToBase") or "1")
-                comms += abs(dec(f.get("ibCommission") or 0)) * c_fx
+                c_fx = Decimal(1) if c_cur == snap.currency else dec(f.get("fxRateToBase") or 0)
+                if fee and c_fx <= 0:
+                    return {
+                        "status": "missing_fx_rate",
+                        "as_of": snap.as_of,
+                        "detail": f"Commission in {c_cur} has no FX rate",
+                    }
+                comms += fee * c_fx
     total_chg = snap.nav - start_nav
     market_fx_pnl = total_chg - ext_flows - divs + comms
     return {

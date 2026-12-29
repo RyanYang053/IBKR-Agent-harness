@@ -648,7 +648,7 @@ def knowledge_checks(home):
             c.execute("INSERT INTO snapshots VALUES(?,?,?,1)", ("tfsa", today_s, "s55"))
             for idx_p in range(55):
                 c.execute(
-                    "INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO positions(account,date,conid,symbol,asset,currency,quantity,value_base,underlying_conid,cost_basis,fx_rate) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         "margin",
                         today_s,
@@ -812,7 +812,7 @@ def knowledge_checks(home):
                             "quantity": "10",
                             "tradePrice": "100",
                             "currency": "CAD",
-                            "ibCommission": "5",
+                            "ibCommission": "-5",
                         }
                     ),
                     "syn",
@@ -832,7 +832,7 @@ def knowledge_checks(home):
                             "quantity": "4",
                             "tradePrice": "120",
                             "currency": "CAD",
-                            "ibCommission": "2",
+                            "ibCommission": "-2",
                         }
                     ),
                     "syn",

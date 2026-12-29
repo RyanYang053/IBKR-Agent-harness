@@ -2,15 +2,18 @@
 
 import hashlib
 import json
+import re
 import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from .core import bounded, config, db, digest, home, now, operator_env, private_dir
+from .core import bounded, config, config_path, db, digest, home, now, operator_env, private_dir
+from .sessions import previous_session
+from .tax import SHELTERED, tax_bucket
 
 
 class MissingFxRateError(ValueError):
@@ -116,22 +119,35 @@ def dec(x):
     return d
 
 
+# Ledger category -> Flex XML element.
+RECORD_TAGS = {
+    "trade": "Trade",
+    "cash": "CashTransaction",
+    "corporate_action": "CorporateAction",
+    "transfer": "Transfer",
+}
+_DATE_PREFIX = re.compile(r"(\d{4})-?(\d{2})-?(\d{2})(?=$|[;,T ])")
+
+
 def day(x):
-    x = str(x).split(";", 1)[0].split(" ", 1)[0]
-    return datetime.strptime(x, "%Y%m%d" if len(x) == 8 else "%Y-%m-%d").date().isoformat()
+    """ISO date from a Flex date or date-time (``yyyyMMdd`` or ``yyyy-MM-dd``, any Flex time separator)."""
+    m = _DATE_PREFIX.match(str(x).strip())
+    if not m:
+        raise ValueError(
+            f"unsupported date {str(x)[:20]!r}: set the Flex Query date format to yyyyMMdd or yyyy-MM-dd"
+        )
+    return date(*map(int, m.groups())).isoformat()
 
 
 def _stale(as_of, cfg):
-    """Stale when the statement is in the future, older than the last completed business day, or past the configured calendar limit."""
+    """Stale when the statement is in the future, older than the last completed NYSE session, or past the configured calendar limit."""
     reported = date.fromisoformat(as_of)
-    if reported > date.today():
+    today = date.today()
+    if reported > today:
         return True
-    if (date.today() - reported).days > int(cfg.get("max_snapshot_age_days", 4)):
+    if (today - reported).days > int(cfg.get("max_snapshot_age_days", 4)):
         return True
-    expected = date.today() - timedelta(days=1)
-    while expected.weekday() >= 5:
-        expected -= timedelta(days=1)
-    return reported < expected
+    return reported < previous_session(today)
 
 
 def schema(c):
@@ -144,10 +160,46 @@ def schema(c):
     CREATE TABLE IF NOT EXISTS sources(hash TEXT PRIMARY KEY, generated TEXT);
     CREATE TABLE IF NOT EXISTS nav_change(account TEXT, from_date TEXT, to_date TEXT, currency TEXT, payload TEXT, source TEXT, PRIMARY KEY(account,to_date));
     """)
-    for name, typedef in (("underlying_conid", "TEXT"), ("cost_basis", "TEXT"), ("fx_rate", "TEXT")):
+    for name, typedef in (
+        ("underlying_conid", "TEXT"),
+        ("cost_basis", "TEXT"),
+        ("fx_rate", "TEXT"),
+        ("multiplier", "TEXT"),
+    ):
         have = {row[1] for row in c.execute("PRAGMA table_info(positions)")}
         if name not in have:
             c.execute(f"ALTER TABLE positions ADD COLUMN {name} {typedef}")
+
+
+_PRIVATE_ATTRS = {
+    "accountid",
+    "acctalias",
+    "model",
+    "clientaccountid",
+    "masteraccountid",
+    "traderid",
+    "orderreference",
+    "accountname",
+    "account",
+    "clientreference",
+}
+_FLEX_HELP = " Edit the Flex Query in IBKR Client Portal and see docs/FLEX_SETUP.md."
+
+
+def _record_id(node, category):
+    """Stable identity of one Flex detail row; None for summary rows, which Flex leaves unidentified."""
+    if category == "transfer":
+        rid = node.get("transactionID")
+        if rid:
+            return rid
+        if node.get("levelOfDetail", "").upper() == "SUMMARY":
+            return None
+        shown = sorted((k, v) for k, v in node.attrib.items() if v)
+        return "x_" + digest(json.dumps(shown).encode())[:20]
+    first, second = ("tradeID", "transactionID") if category == "trade" else ("transactionID", "actionID")
+    if category == "cash":
+        second = ""
+    return node.get(first) or (node.get(second) if second else None)
 
 
 def import_xml(path):
@@ -177,7 +229,9 @@ def import_xml(path):
         imported_any = False
         for s in all_stmts:
             if s.get("accountId") not in accounts:
-                raise ValueError("unexpected account; check configuration")
+                raise ValueError(
+                    f"unexpected account {s.get('accountId')}; add it to finance.accounts in {config_path()}"
+                )
             a = accounts[s.get("accountId")]
             d = day(s.get("toDate", ""))
             existing_snap = c.execute(
@@ -197,7 +251,10 @@ def import_xml(path):
             nav_rows = []
             for n in s.iter("EquitySummaryByReportDateInBase"):
                 if n.get("currency") != base:
-                    raise ValueError("NAV currency mismatch")
+                    raise ValueError(
+                        f"NAV currency mismatch: the statement reports {n.get('currency')} but "
+                        f"finance.base_currency is {base}"
+                    )
                 nd = day(n.get("reportDate", ""))
                 total = dec(n.get("total"))
                 cash = n.get("cash")
@@ -205,7 +262,7 @@ def import_xml(path):
                     (a, nd, base, str(total), str(dec(cash)) if cash not in (None, "") else None, h)
                 )
             if not nav_rows:
-                raise ValueError("missing required NAV in base section")
+                raise ValueError("missing required 'Net Asset Value (NAV) in Base' section." + _FLEX_HELP)
             if not any(r[1] == d for r in nav_rows):
                 raise ValueError("missing NAV for statement end date")
             if len({r[1] for r in nav_rows}) != len(nav_rows):
@@ -222,9 +279,11 @@ def import_xml(path):
             pos = []
             seen = set()
             if container is not None:
-                for n in container.findall("OpenPosition"):
-                    if n.get("levelOfDetail", "").upper() != "SUMMARY":
-                        raise ValueError("positions must be SUMMARY only")
+                nodes = container.findall("OpenPosition")
+                summary_rows = [n for n in nodes if n.get("levelOfDetail", "").upper() == "SUMMARY"]
+                if nodes and not summary_rows:
+                    raise ValueError("Open Positions must include the Summary level of detail." + _FLEX_HELP)
+                for n in summary_rows:  # LOT rows repeat the same holdings and would double count
                     if day(n.get("reportDate", "")) != d:
                         raise ValueError("position date mismatch")
                     conid = n.get("conid")
@@ -251,11 +310,12 @@ def import_xml(path):
                             n.get("underlyingConid") or conid,
                             None if cost in (None, "") else str(dec(cost)),
                             str(rate),
+                            n.get("multiplier") or None,
                         )
                     )
                 c.execute("DELETE FROM positions WHERE account=? AND date=?", (a, d))
                 c.executemany(
-                    "INSERT INTO positions(account,date,conid,symbol,asset,currency,quantity,value_base,underlying_conid,cost_basis,fx_rate) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO positions(account,date,conid,symbol,asset,currency,quantity,value_base,underlying_conid,cost_basis,fx_rate,multiplier) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                     pos,
                 )
                 c.execute("INSERT OR REPLACE INTO snapshots VALUES(?,?,?,1)", (a, d, h))
@@ -293,30 +353,13 @@ def import_xml(path):
                         h,
                     ),
                 )
-            for category, tag, idfield in [
-                ("trade", "Trade", "tradeID"),
-                ("cash", "CashTransaction", "transactionID"),
-                ("corporate_action", "CorporateAction", "transactionID"),
-            ]:
+            for category, tag in RECORD_TAGS.items():
                 for n in s.iter(tag):
                     # Raw remains authoritative; only identified detail rows become queryable.
-                    rid = n.get(idfield) or (n.get("actionID") if category == "corporate_action" else None)
+                    rid = _record_id(n, category)
                     if not rid:
                         continue
-                    payload = {
-                        k: v
-                        for k, v in n.attrib.items()
-                        if k.lower()
-                        not in {
-                            "accountid",
-                            "acctalias",
-                            "model",
-                            "clientaccountid",
-                            "masteraccountid",
-                            "traderid",
-                            "orderreference",
-                        }
-                    }
+                    payload = {k: v for k, v in n.attrib.items() if k.lower() not in _PRIVATE_ATTRS}
                     c.execute(
                         "INSERT OR REPLACE INTO records VALUES(?,?,?,?,?)",
                         (a, category, rid, json.dumps(payload), h),
@@ -333,6 +376,12 @@ def import_xml(path):
             return {"status": "kept_newer_snapshot", "source": h}
         c.execute("INSERT INTO imports VALUES(?,?)", (h, now()))
     return {"status": "imported", "source": h, "accounts": summary}
+
+
+def _account_bucket(name, configured):
+    """Tax bucket of one account; an account that is not recognisably registered is treated as taxable."""
+    label = str((configured or {}).get(name) or name)
+    return "margin" if label.casefold() == "margin" else tax_bucket(label, default="taxable")
 
 
 def load_full_portfolio_snapshot():
@@ -405,11 +454,9 @@ def load_full_portfolio_snapshot():
             tot_nav += n_val
             if c_val is not None:
                 tot_cash += c_val
-            bucket = acct_tax_cfg.get(
-                a, a.lower() if a.lower() in {"tfsa", "rrsp", "fhsa", "taxable", "margin"} else "taxable"
-            )
+            bucket = _account_bucket(a, acct_tax_cfg)
             allow_m = (acct_cons_cfg.get(a) or acct_cons_cfg.get(bucket) or {}).get(
-                "allow_margin", bucket not in {"tfsa", "rrsp", "fhsa"}
+                "allow_margin", bucket not in SHELTERED
             )
             accts.append(
                 AccountRecord(
@@ -446,7 +493,9 @@ def load_full_portfolio_snapshot():
                             asset=asset,
                             currency=cur,
                             quantity=dec(p["quantity"]),
-                            multiplier=Decimal(100) if asset == "OPT" else Decimal(1),
+                            multiplier=dec(p["multiplier"])
+                            if p.get("multiplier") not in (None, "")
+                            else Decimal(100 if asset == "OPT" else 1),
                             market_value_base=dec(p["value_base"]),
                             underlying_conid=str(p.get("underlying_conid") or p["conid"]),
                             cost_basis=cb_v,
@@ -598,8 +647,8 @@ def records(category, limit=20, offset=0):
 
 
 def transactions(category=None, account=None, conid=None, start=None, end=None, limit=20, offset=0):
-    if category is not None and category not in {"trade", "cash", "corporate_action"}:
-        raise ValueError("invalid category")
+    if category is not None and category not in RECORD_TAGS:
+        raise ValueError("invalid category; use one of " + ", ".join(RECORD_TAGS))
     clauses = ["1=1"]
     params = []
     if category:
@@ -611,11 +660,16 @@ def transactions(category=None, account=None, conid=None, start=None, end=None, 
     if conid:
         clauses.append("json_extract(payload,'$.conid')=?")
         params.append(str(conid))
+    # Flex writes yyyyMMdd or yyyy-MM-dd depending on the query, and some rows only carry a trade date.
+    row_day = (
+        "substr(replace(coalesce(nullif(json_extract(payload,'$.reportDate'),''),"
+        "nullif(json_extract(payload,'$.tradeDate'),''),json_extract(payload,'$.dateTime')),'-',''),1,8)"
+    )
     if start:
-        clauses.append("substr(json_extract(payload,'$.reportDate'),1,8)>=?")
+        clauses.append(row_day + ">=?")
         params.append(day(start).replace("-", ""))
     if end:
-        clauses.append("substr(json_extract(payload,'$.reportDate'),1,8)<=?")
+        clauses.append(row_day + "<=?")
         params.append(day(end).replace("-", ""))
     params.extend([bounded(limit), max(0, int(offset))])
     with db("finance") as c:
@@ -634,6 +688,23 @@ def transactions(category=None, account=None, conid=None, start=None, end=None, 
             }
             for r in rows
         ]
+
+
+# Causes the user can fix, from IBKR's Flex Web Service error table.
+_FLEX_ERRORS = {
+    "1012": "the token has expired; create a new one in Client Portal > Performance & Reports > Flex Queries",
+    "1013": "this IP address is not allowed for the token",
+    "1014": "the query ID is invalid; check IBKR_FLEX_QUERY_ID",
+    "1015": "the token is invalid; check IBKR_FLEX_TOKEN",
+    "1016": "the account is invalid",
+    "1018": "too many requests; wait a minute and retry",
+    "1020": "the request is invalid; the query may not be an Activity Flex Query",
+}
+
+
+def _flex_error(stage, code):
+    hint = _FLEX_ERRORS.get(str(code))
+    return f"{stage} error {code}" + (f": {hint}" if hint else "")
 
 
 def fetch_flex(query_id, token, start=None, end=None):
@@ -663,7 +734,7 @@ def fetch_flex(query_id, token, start=None, end=None):
     response = xml(request("SendRequest", query_id, extra))
     ref = response.findtext("ReferenceCode")
     if response.findtext("Status") != "Success" or not ref:
-        raise RuntimeError("Flex SendRequest error " + str(response.findtext("ErrorCode")))
+        raise RuntimeError(_flex_error("Flex SendRequest", response.findtext("ErrorCode")))
     for _ in range(12):
         time.sleep(7)
         data = request("GetStatement", ref)
@@ -685,22 +756,37 @@ def fetch_flex(query_id, token, start=None, end=None):
             "1019",
             "1021",
         }:
-            raise RuntimeError("Flex retrieval error " + str(r.findtext("ErrorCode")))
+            raise RuntimeError(_flex_error("Flex retrieval", r.findtext("ErrorCode")))
     raise TimeoutError("Flex report not ready; retry later")
 
 
+# Flex writes the first spelling in current statements and the second in older ones.
+DEPOSIT_WITHDRAWAL = {"deposits & withdrawals", "deposits/withdrawals", "deposit/withdrawal"}
 EXTERNAL_IN = {"deposit", "deposits", "contribution", "contributions"}
 EXTERNAL_OUT = {"withdrawal", "withdrawals", "distribution", "distributions"}
 TRANSFER_TYPES = {"transfer", "transfers", "internal transfer", "internal cash transfer"}
 
 
-def _cash_rows():
+def _record_rows(category):
     with db("finance") as c:
         schema(c)
         return [
             dict(r) | {"fields": json.loads(r["payload"])}
-            for r in c.execute("SELECT * FROM records WHERE category='cash' ORDER BY rowid")
+            for r in c.execute("SELECT * FROM records WHERE category=? ORDER BY rowid", (category,))
         ]
+
+
+def _cash_rows():
+    return _record_rows("cash")
+
+
+def _flow_day(fields):
+    """The day a flow reaches the reported NAV: ``reportDate`` when present, not the wall-clock ``dateTime``."""
+    return day(fields.get("reportDate") or fields.get("dateTime") or fields.get("date") or "")
+
+
+def _cash_kind(fields):
+    return " ".join(str(fields.get("type") or "").split()).casefold()
 
 
 def _flow_amount(fields, base_currency=None):
@@ -721,19 +807,13 @@ def matched_transfers(rows):
     """Pair opposite cash transfers across configured accounts using normalized Decimal amounts; ambiguous multi-matches stay unmatched."""
     t_rows = []
     for row in rows:
-        kind = (row["fields"].get("type") or "").strip().casefold()
-        if kind not in TRANSFER_TYPES:
+        if _cash_kind(row["fields"]) not in TRANSFER_TYPES:
             continue
         try:
             amount = _flow_amount(row["fields"])
         except MissingFxRateError:
             amount = dec(row["fields"].get("amount") or 0)
-        when = day(
-            row["fields"].get("dateTime")
-            or row["fields"].get("reportDate")
-            or row["fields"].get("date")
-            or ""
-        )
+        when = _flow_day(row["fields"])
         cur = (row["fields"].get("currency") or "").upper()
         tid = str(row["fields"].get("transferID") or row["fields"].get("actionID") or "").strip()
         t_rows.append({"when": when, "cur": cur, "amount": amount, "tid": tid, "row": row})
@@ -790,17 +870,12 @@ def _external_by_date(rows, matched, base_currency=None):
     for row in rows:
         if (row["account"], row["record_id"]) in matched:
             continue
-        kind = (row["fields"].get("type") or "").strip().casefold()
-        if kind not in ({"deposits/withdrawals", "deposit/withdrawal"} | EXTERNAL_IN | EXTERNAL_OUT):
+        kind = _cash_kind(row["fields"])
+        if kind not in (DEPOSIT_WITHDRAWAL | EXTERNAL_IN | EXTERNAL_OUT):
             continue
         amount = _flow_amount(row["fields"], base_currency=base_currency)
-        when = day(
-            row["fields"].get("dateTime")
-            or row["fields"].get("reportDate")
-            or row["fields"].get("date")
-            or ""
-        )
-        if kind in {"deposits/withdrawals", "deposit/withdrawal"}:
+        when = _flow_day(row["fields"])
+        if kind in DEPOSIT_WITHDRAWAL:
             if amount > 0:
                 flows[when] = flows.get(when, Decimal(0)) + amount
                 contributions += amount
@@ -815,6 +890,110 @@ def _external_by_date(rows, matched, base_currency=None):
             flows[when] = flows.get(when, Decimal(0)) - abs(amount)
             withdrawals += abs(amount)
     return flows, contributions, withdrawals
+
+
+def _transfer_flows(transfer_rows, cash_rows, base_currency):
+    """Signed base-currency value of position and cash transfers in the Flex ``Transfers`` section.
+
+    Shares that arrive from another broker (ACATS, ATON, FOP) raise NAV without being a return, so
+    they count as contributions at the transfer-day value Flex reports. A cash leg that Flex also
+    lists under Cash Transactions is skipped here so that it is not counted twice.
+    """
+    base = str(base_currency).upper()
+    listed_cash = {
+        (
+            r["account"],
+            str(r["fields"].get("currency") or "").upper(),
+            abs(dec(r["fields"].get("amount") or 0)),
+        )
+        for r in cash_rows
+        if _cash_kind(r["fields"]) in DEPOSIT_WITHDRAWAL | EXTERNAL_IN | EXTERNAL_OUT | TRANSFER_TYPES
+    }
+    out = []
+    for row in transfer_rows:
+        f = row["fields"]
+        cur = str(f.get("currency") or base).upper()
+        in_base = dec(f.get("positionAmountInBase") or 0)
+        position, cash = dec(f.get("positionAmount") or 0), dec(f.get("cashTransfer") or 0)
+        if (row["account"], cur, abs(cash)) in listed_cash:
+            cash = Decimal(0)
+        if not in_base and not position and not cash:
+            continue
+        rate = Decimal(1) if cur == base else dec(f.get("fxRateToBase") or 0)
+        if rate <= 0 and (cash or not in_base):
+            raise MissingFxRateError(f"missing fxRateToBase for {cur} transfer in {base} ledger")
+        value = (in_base or position * rate) + cash * rate
+        direction = str(f.get("direction") or "").strip().upper()
+        if direction in {"IN", "OUT"}:
+            value = abs(value) if direction == "IN" else -abs(value)
+        out.append({"account": row["account"], "when": _flow_day(f), "value": value})
+    return out
+
+
+def _net_internal(transfers):
+    """Drop pairs that only move value between two configured accounts on one day."""
+    kept = []
+    for t in transfers:
+        twin = next(
+            (
+                k
+                for k in kept
+                if k["when"] == t["when"] and k["account"] != t["account"] and k["value"] == -t["value"]
+            ),
+            None,
+        )
+        if twin is None:
+            kept.append(t)
+        else:
+            kept.remove(twin)
+    return kept
+
+
+def _flow_check(cash_rows, transfers, base_currency):
+    """Compare the flows found per account with the totals IBKR states in ``ChangeInNAV``.
+
+    A gap means the statement holds a flow this code did not recognise, which would leak into the
+    return. It is reported, never silently absorbed.
+    """
+    with db("finance") as c:
+        schema(c)
+        periods = [dict(r) for r in c.execute("SELECT * FROM nav_change")]
+    gaps = []
+    for p in periods:
+        stated = json.loads(p["payload"])
+        fields = [
+            k for k in ("depositsWithdrawals", "internalCashTransfers", "assetTransfers") if k in stated
+        ]
+        if not fields:
+            continue
+        expected = sum((dec(stated[k]) for k in fields), Decimal(0))
+        found = sum(
+            (
+                t["value"]
+                for t in transfers
+                if t["account"] == p["account"] and p["from_date"] <= t["when"] <= p["to_date"]
+            ),
+            Decimal(0),
+        )
+        for r in cash_rows:
+            kind = _cash_kind(r["fields"])
+            if r["account"] != p["account"] or not p["from_date"] <= _flow_day(r["fields"]) <= p["to_date"]:
+                continue
+            if kind in DEPOSIT_WITHDRAWAL | EXTERNAL_IN | TRANSFER_TYPES:
+                found += _flow_amount(r["fields"], base_currency=base_currency)
+            elif kind in EXTERNAL_OUT:
+                found -= abs(_flow_amount(r["fields"], base_currency=base_currency))
+        if abs(expected - found) > max(Decimal(1), abs(dec(stated.get("endingValue") or 0)) / 1000):
+            gaps.append(
+                {
+                    "account": p["account"],
+                    "from": p["from_date"],
+                    "to": p["to_date"],
+                    "stated_by_ibkr": str(expected),
+                    "found_in_records": str(found),
+                }
+            )
+    return gaps
 
 
 def _xnpv(rate, flows):
@@ -891,12 +1070,19 @@ def performance():
     limitations = [
         "Daily NAV approximation only. Exact TWR is not claimed because external-flow time within the day is not in the calculation.",
         "A change in NAV is not investment return.",
-        "This store does not replace the Portfolio Analyzer ledger.",
     ]
     try:
         flows, contributions, withdrawals = _external_by_date(
             rows, matched, base_currency=cfg["base_currency"]
         )
+        transfers = _transfer_flows(_record_rows("transfer"), rows, cfg["base_currency"])
+        for t in _net_internal(transfers):
+            flows[t["when"]] = flows.get(t["when"], Decimal(0)) + t["value"]
+            if t["value"] > 0:
+                contributions += t["value"]
+            else:
+                withdrawals -= t["value"]
+        flow_gaps = _flow_check(rows, transfers, cfg["base_currency"])
     except MissingFxRateError as exc:
         return {
             "status": "missing_fx_rate",
@@ -922,6 +1108,14 @@ def performance():
             "limitations": limitations
             + ["Combined return is blocked until every internal transfer has its opposite leg."],
         }
+    if flow_gaps:
+        limitations.append(
+            "Deposits, withdrawals or transfers in the records do not add up to the totals IBKR states in "
+            "Change in NAV (see flow_check). Include Cash Transactions and Transfers in the Flex Query; until "
+            "then the return may include money you moved."
+        )
+    while series and series[0][1] == 0:
+        series.pop(0)  # days before the first funding carry no return
     chain = Decimal(1)
     intervals = []
     for (d0, v0), (d1, v1) in zip(series, series[1:]):
@@ -968,6 +1162,7 @@ def performance():
         "twr_exact": False,
         "twr_method": "daily_approximation",
         "intervals": intervals,
+        "flow_check": flow_gaps or "ok",
         "xirr": None if rate is None else str(rate),
         "xirr_method": "bisection_365",
         "limitations": limitations,
@@ -1076,15 +1271,11 @@ def canonical_snapshot(portfolio_dict=None, tax_positions_fallback=None):
     tot_cash = Decimal(0)
     for a in snap.get("accounts") or []:
         name = str(a.get("account") or "").strip()
-        bucket = acct_map_cfg.get(
-            name, name.lower() if name.lower() in {"tfsa", "rrsp", "fhsa", "taxable", "margin"} else "taxable"
-        )
+        bucket = _account_bucket(name, acct_map_cfg)
         c_val = dec(a["cash"]) if a.get("cash") not in (None, "") else None
         if c_val is not None:
             tot_cash += c_val
-        allow_m = (
-            bool(a.get("allow_margin")) if "allow_margin" in a else (bucket not in {"tfsa", "rrsp", "fhsa"})
-        )
+        allow_m = bool(a.get("allow_margin")) if "allow_margin" in a else (bucket not in SHELTERED)
         bp_val = dec(a["buying_power"]) if a.get("buying_power") not in (None, "") else None
         accts.append(
             AccountRecord(
